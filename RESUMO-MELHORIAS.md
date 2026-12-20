@@ -143,3 +143,28 @@ Pensado para celular real, sem prometer o que não foi medido no aparelho:
   controles, som, visual dos menus em tela cheia e se a aparência escolhida ficou
   do seu gosto em campo. Se travar, baixe a qualidade gráfica para **Baixa** nos
   Ajustes e me diga o número do medidor de FPS.
+
+## Atualização 20/12/2026 — GitHub atualizado e APK gerado
+
+- Por decisão do Johnny ("Substitui tudo pela v1.2 local"), a `main` de
+  https://github.com/amorim220-design/Futebol-society- foi substituída pela
+  v1.2 local. Backup da linha anterior: branch
+  `backup/main-antes-v1.2-20261220` (commit
+  `c4618246116f97d68cfd3d5a51727b25ff7d117b`). Commit da v1.2:
+  `1f7e9e2c87f3b341956cf8c58dc417822329011c`; os 3 arquivos órfãos da linha
+  antiga foram removidos em seguida (head final
+  `1d8cdf3a455a54d90a02443ef403fc04227b5e10`).
+- **Falta só o binário do modelo no GitHub**: o conector só sobe arquivos de
+  texto, então `app/src/main/assets/models/jogador_p1.glb` (6.870.728 bytes)
+  precisa ser enviado pela página do repositório (Add file → Upload files,
+  na pasta `app/src/main/assets/models/`; criar a pasta `models` se preciso).
+  Sem ele, o jogo usa o jogador procedural (fallback), sem crashar. O APK
+  abaixo já contém o modelo.
+- **APK debug gerado**: `society-7v7-v1.2-debug.apk` (24.241.363 bytes,
+  SHA-256 `ff4bfebf7b41bad9514e5ccfba42b452769401a34ec7f7868361c70255fe8098`),
+  `BUILD SUCCESSFUL` com JDK 21 + SDK 36 (compileSdk/targetSdk 36 só no build
+  local; no repositório seguem 37). Verificado: `applicationId
+  com.aistudio.society7v7.krmqvx`, versionCode 3 / versionName 1.2, minSdk 24,
+  `assets/models/jogador_p1.glb` dentro do APK, assinatura debug v2 válida
+  (apksigner). É APK de teste (debug), não de loja.
+- Só o celular confirma: instalação, modelo em campo, FPS e controles.
