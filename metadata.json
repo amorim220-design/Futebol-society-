@@ -1,0 +1,6 @@
+{
+  "name": "Society 7v7",
+  "description": "Jogo 3D de futebol society 7v7 em câmera broadcast noturna com gráficos suaves e controle focado no Jogador 1.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
