@@ -3,6 +3,7 @@ package com.example
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -21,10 +22,16 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.game.engine.AppScreen
 import com.example.game.gl.SocietyGlView
 import com.example.game.gl.SocietyRenderer
 import com.example.game.ui.BroadcastHudOverlay
+import com.example.game.ui.ChampionshipBracketScreen
+import com.example.game.ui.MainMenuOverlay
 import com.example.game.ui.MatchOverlays
+import com.example.game.ui.PlayerCustomizeScreen
+import com.example.game.ui.PlayerEvolutionScreen
+import com.example.game.ui.QuickMatchSetupScreen
 import com.example.game.ui.SocietyViewModel
 import com.example.game.ui.TouchControlsOverlay
 import com.example.ui.theme.SocietyTheme
@@ -59,7 +66,12 @@ class MainActivity : ComponentActivity() {
 fun SocietyGameScreen(
     viewModel: SocietyViewModel = viewModel()
 ) {
+    val screen by viewModel.screen.collectAsStateWithLifecycle()
+    val profile by viewModel.profile.collectAsStateWithLifecycle()
     val hud by viewModel.hudState.collectAsStateWithLifecycle()
+    val selectedRival by viewModel.selectedRival.collectAsStateWithLifecycle()
+    val selectedDifficulty by viewModel.selectedDifficulty.collectAsStateWithLifecycle()
+    val lastReward by viewModel.lastReward.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val renderer = remember(viewModel) {
@@ -74,9 +86,12 @@ fun SocietyGameScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> glViewRef[0]?.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    glViewRef[0]?.onResume()
+                    viewModel.onAppForegrounded()
+                }
                 Lifecycle.Event.ON_PAUSE -> {
-                    viewModel.setPaused(true)
+                    viewModel.onAppBackgrounded()
                     glViewRef[0]?.onPause()
                 }
                 else -> Unit
@@ -89,6 +104,7 @@ fun SocietyGameScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        // Always-live 60fps 3D stadium & custom athlete turntable background
         AndroidView(
             factory = { context ->
                 SocietyGlView(context, renderer).also { glViewRef[0] = it }
@@ -96,30 +112,97 @@ fun SocietyGameScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        TouchControlsOverlay(
-            hud = hud,
-            onJoystickMove = viewModel::onJoystickMove,
-            onSprintChanged = viewModel::onSprintChanged,
-            onPassTap = viewModel::onPassTap,
-            onDribbleTap = viewModel::onDribbleTap,
-            onShootStart = viewModel::onShootPressStart,
-            onShootRelease = viewModel::onShootRelease
-        )
+        when (screen) {
+            AppScreen.MENU -> {
+                MainMenuOverlay(
+                    profile = profile,
+                    soundEnabled = hud.soundEnabled,
+                    onStartTraining = viewModel::startTraining,
+                    onOpenQuickMatch = { viewModel.navigateTo(AppScreen.QUICK_MATCH_SETUP) },
+                    onOpenChampionship = { viewModel.navigateTo(AppScreen.CHAMPIONSHIP_BRACKET) },
+                    onOpenCustomize = { viewModel.navigateTo(AppScreen.CUSTOMIZE) },
+                    onOpenEvolution = { viewModel.navigateTo(AppScreen.EVOLUTION) },
+                    onToggleSound = viewModel::toggleSound
+                )
+            }
 
-        BroadcastHudOverlay(
-            hud = hud,
-            onPauseClick = viewModel::togglePause,
-            onCameraClick = viewModel::toggleCameraMode,
-            onSoundClick = viewModel::toggleSound,
-            onDismissHint = viewModel::toggleRuleHint
-        )
+            AppScreen.CUSTOMIZE -> {
+                PlayerCustomizeScreen(
+                    profile = profile,
+                    onUpdateProfile = viewModel::updateProfile,
+                    onBack = { viewModel.navigateTo(AppScreen.MENU) }
+                )
+            }
 
-        MatchOverlays(
-            hud = hud,
-            onResume = viewModel::togglePause,
-            onRestart = viewModel::restartMatch,
-            onDifficultyChange = viewModel::setDifficulty,
-            onCameraModeChange = viewModel::setCameraMode
-        )
+            AppScreen.EVOLUTION -> {
+                PlayerEvolutionScreen(
+                    profile = profile,
+                    onUpgradeAttribute = viewModel::upgradeAttribute,
+                    onBack = { viewModel.navigateTo(AppScreen.MENU) }
+                )
+            }
+
+            AppScreen.QUICK_MATCH_SETUP -> {
+                QuickMatchSetupScreen(
+                    selectedRival = selectedRival,
+                    selectedDifficulty = selectedDifficulty,
+                    onSelectRival = viewModel::selectRival,
+                    onSelectDifficulty = viewModel::selectDifficulty,
+                    onStartMatch = viewModel::startQuickMatch,
+                    onBack = { viewModel.navigateTo(AppScreen.MENU) }
+                )
+            }
+
+            AppScreen.CHAMPIONSHIP_BRACKET -> {
+                ChampionshipBracketScreen(
+                    profile = profile,
+                    onPlayNextRound = viewModel::startCurrentCupMatch,
+                    onStartNewCup = viewModel::startNewCup,
+                    onBack = { viewModel.navigateTo(AppScreen.MENU) }
+                )
+            }
+
+            AppScreen.PLAYING -> {
+                BackHandler {
+                    if (hud.phase == com.example.game.engine.MatchPhase.FULL_TIME) {
+                        viewModel.returnToMenu()
+                    } else {
+                        viewModel.togglePause()
+                    }
+                }
+
+                TouchControlsOverlay(
+                    hud = hud,
+                    onJoystickMove = viewModel::onJoystickMove,
+                    onSprintChanged = viewModel::onSprintChanged,
+                    onPassTap = viewModel::onPassTap,
+                    onDribbleTap = viewModel::onDribbleTap,
+                    onShootStart = viewModel::onShootPressStart,
+                    onShootRelease = viewModel::onShootRelease
+                )
+
+                BroadcastHudOverlay(
+                    hud = hud,
+                    profile = profile,
+                    onPauseClick = viewModel::togglePause,
+                    onCameraClick = viewModel::toggleCameraMode,
+                    onSoundClick = viewModel::toggleSound,
+                    onFinishTraining = viewModel::finishTrainingEarly,
+                    onDismissHint = viewModel::toggleRuleHint
+                )
+
+                MatchOverlays(
+                    hud = hud,
+                    profile = profile,
+                    reward = lastReward,
+                    onResume = viewModel::togglePause,
+                    onRestart = viewModel::restartMatch,
+                    onBackToMenu = viewModel::returnToMenu,
+                    onOpenCupBracket = viewModel::openCupBracketAfterMatch,
+                    onDifficultyChange = viewModel::setDifficulty,
+                    onCameraModeChange = viewModel::setCameraMode
+                )
+            }
+        }
     }
 }

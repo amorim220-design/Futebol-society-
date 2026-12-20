@@ -12,19 +12,22 @@ import com.example.game.engine.SocietyEngine
 import com.example.game.engine.Team
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
  * High-performance OpenGL ES 3.0 renderer for Society 7v7.
- * Batches the entire smooth stadium environment and cheering crowd into a single GPU VAO
- * and pre-allocates all character matrices so frame rendering runs at smooth 60fps with zero stalls.
+ * Supports:
+ * - Cinematic gliding stadium menu preview camera
+ * - Close-up 3D hero turntable camera in Player Customizer
+ * - TV Broadcast & Dynamic Pro gameplay cameras
+ * - Custom home & rival club kits, custom P1 cleats/skin/hair, and reactive shouting crowd animation
  */
 class SocietyRenderer(
     private val engine: SocietyEngine,
     private val onHudSnapshot: (HudUiState) -> Unit
 ) {
 
-    // Shader programs
     private var charProgram = 0
     private var staticArenaProgram = 0
     private var turfProgram = 0
@@ -32,7 +35,6 @@ class SocietyRenderer(
     private var netProgram = 0
     private var haloProgram = 0
 
-    // Cached uniform locations
     private var cModel = 0; private var cViewProj = 0; private var cCamPos = 0
     private var cBaseCol = 0; private var cAccentCol = 0; private var cPattern = 0
     private var cShininess = 0; private var cRim = 0; private var cAlpha = 0
@@ -50,7 +52,6 @@ class SocietyRenderer(
 
     private var hModel = 0; private var hViewProj = 0; private var hColA = 0; private var hColB = 0; private var hMode = 0
 
-    // GPU Meshes
     private var sphereMesh: GlMesh? = null
     private var capsuleMesh: GlMesh? = null
     private var torsoMesh: GlMesh? = null
@@ -62,7 +63,6 @@ class SocietyRenderer(
     private var goalNetMesh: GlMesh? = null
     private var stadiumBatchMesh: StaticColorMesh? = null
 
-    // Pre-allocated scratch matrices & vectors (zero allocations per frame!)
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
     private val viewProjMatrix = FloatArray(16)
@@ -74,8 +74,8 @@ class SocietyRenderer(
     private val projectIn = FloatArray(4)
     private val projectOut = FloatArray(4)
 
-    // Camera state
     private var camLookX = 0f
+    private var camLookY = 0.35f
     private var camLookZ = -1.0f
     private var camPosX = 0f
     private var camPosY = 16.2f
@@ -105,7 +105,6 @@ class SocietyRenderer(
 
         cacheUniforms()
 
-        // Create smooth dynamic character & field meshes
         val rawSphere = MeshBuilder.createSphereRaw(stacks = 12, slices = 18)
         val rawTorso = MeshBuilder.createTorsoRaw(slices = 16)
         val rawCylinder = MeshBuilder.createCylinderRaw(slices = 12)
@@ -124,8 +123,6 @@ class SocietyRenderer(
             halfW = PitchSpec.GOAL_HALF_WIDTH,
             height = PitchSpec.GOAL_HEIGHT
         )
-
-        // Batch the ENTIRE smooth stadium + cheering crowd into ONE single GPU VAO!
         stadiumBatchMesh = buildBatchedStadium(rawSphere, rawTorso, rawCylinder, rawRoundedBox)
 
         lastFrameNanos = System.nanoTime()
@@ -199,11 +196,14 @@ class SocietyRenderer(
         drawBatchedStadium()
 
         for (player in engine.players) {
+            if (!player.active) continue
             drawChibiPlayer(player)
         }
 
         val p1 = engine.players[0]
-        drawP1FloatingMarker(p1)
+        if (engine.phase != MatchPhase.CUSTOMIZE_SHOWCASE && engine.phase != MatchPhase.MENU_PREVIEW) {
+            drawP1FloatingMarker(p1)
+        }
         drawSoccerBall()
         drawNetsAndFences()
         drawFloodlightHalos()
@@ -234,49 +234,80 @@ class SocietyRenderer(
     private fun updateCamera(dt: Float) {
         val ball = engine.ball
         val p1 = engine.players[0]
+        val phase = engine.phase
         val isBroadcast = engine.cameraMode == CameraMode.BROADCAST
-        val isGoal = engine.phase == MatchPhase.GOAL_CELEBRATION
 
-        val targetLookX = when {
-            isGoal -> ball.x.coerceIn(-18f, 18f)
-            isBroadcast -> (ball.x * 0.42f + p1.x * 0.14f).coerceIn(-10.5f, 10.5f)
-            else -> (ball.x * 0.55f + p1.x * 0.35f).coerceIn(-15.5f, 15.5f)
-        }
-        val targetLookZ = when {
-            isGoal -> ball.z.coerceIn(-8f, 8f)
-            isBroadcast -> (ball.z * 0.16f - 1.2f).coerceIn(-3.5f, 2.2f)
-            else -> (ball.z * 0.32f + p1.z * 0.18f - 0.8f).coerceIn(-6.0f, 5.0f)
+        val targetLookX: Float
+        val targetLookY: Float
+        val targetLookZ: Float
+        val targetCamX: Float
+        val targetCamY: Float
+        val targetCamZ: Float
+        val fov: Float
+
+        when (phase) {
+            MatchPhase.CUSTOMIZE_SHOWCASE -> {
+                // Close-up 3D hero turntable framing P1 cleanly on the left half of screen!
+                targetLookX = p1.x + 1.25f
+                targetLookY = 1.05f
+                targetLookZ = p1.z
+                targetCamX = p1.x + 1.15f + sin(elapsedTime * 0.45f) * 0.55f
+                targetCamY = 1.75f
+                targetCamZ = p1.z + 4.35f
+                fov = 34f
+            }
+            MatchPhase.MENU_PREVIEW -> {
+                // Gentle cinematic broadcast sweep across the lit nighttime 7v7 stadium
+                val sweep = sin(elapsedTime * 0.28f)
+                targetLookX = sweep * 7.5f
+                targetLookY = 0.6f
+                targetLookZ = -2.2f
+                targetCamX = sweep * 11.0f
+                targetCamY = 14.8f + cos(elapsedTime * 0.22f) * 1.1f
+                targetCamZ = 22.8f
+                fov = 38f
+            }
+            MatchPhase.GOAL_CELEBRATION -> {
+                targetLookX = ball.x.coerceIn(-18f, 18f)
+                targetLookY = 0.65f
+                targetLookZ = ball.z.coerceIn(-8f, 8f)
+                targetCamX = targetLookX * 0.85f
+                targetCamY = 10.8f
+                targetCamZ = targetLookZ + 17.2f
+                fov = 34f
+            }
+            else -> {
+                targetLookX = if (isBroadcast) {
+                    (ball.x * 0.42f + p1.x * 0.14f).coerceIn(-10.5f, 10.5f)
+                } else {
+                    (ball.x * 0.55f + p1.x * 0.35f).coerceIn(-15.5f, 15.5f)
+                }
+                targetLookY = 0.35f
+                targetLookZ = if (isBroadcast) {
+                    (ball.z * 0.16f - 1.2f).coerceIn(-3.5f, 2.2f)
+                } else {
+                    (ball.z * 0.32f + p1.z * 0.18f - 0.8f).coerceIn(-6.0f, 5.0f)
+                }
+                targetCamX = targetLookX * (if (isBroadcast) 0.72f else 0.88f)
+                targetCamY = if (isBroadcast) 16.4f else 12.6f
+                targetCamZ = targetLookZ + (if (isBroadcast) 25.2f else 20.0f)
+                fov = if (isBroadcast) 37.5f else 40.5f
+            }
         }
 
-        val targetCamY = when {
-            isGoal -> 11.2f
-            isBroadcast -> 16.4f
-            else -> 12.6f
-        }
-        val targetCamZ = when {
-            isGoal -> targetLookZ + 17.5f
-            isBroadcast -> targetLookZ + 25.2f
-            else -> targetLookZ + 20.0f
-        }
-        val targetCamX = targetLookX * (if (isBroadcast) 0.72f else 0.88f)
-
-        val smooth = (dt * 4.2f).coerceAtMost(1f)
+        val smooth = (dt * (if (phase == MatchPhase.CUSTOMIZE_SHOWCASE) 6.5f else 4.2f)).coerceAtMost(1f)
         camLookX += (targetLookX - camLookX) * smooth
+        camLookY += (targetLookY - camLookY) * smooth
         camLookZ += (targetLookZ - camLookZ) * smooth
         camPosX += (targetCamX - camPosX) * smooth
         camPosY += (targetCamY - camPosY) * smooth
         camPosZ += (targetCamZ - camPosZ) * smooth
 
-        val fov = when {
-            isGoal -> 34f
-            isBroadcast -> 37.5f
-            else -> 40.5f
-        }
-        Matrix.perspectiveM(projMatrix, 0, fov, screenAspect, 1.0f, 160f)
+        Matrix.perspectiveM(projMatrix, 0, fov, screenAspect, 0.5f, 160f)
         Matrix.setLookAtM(
             viewMatrix, 0,
             camPosX, camPosY, camPosZ,
-            camLookX, 0.35f, camLookZ,
+            camLookX, camLookY, camLookZ,
             0f, 1f, 0f
         )
         Matrix.multiplyMM(viewProjMatrix, 0, projMatrix, 0, viewMatrix, 0)
@@ -320,7 +351,7 @@ class SocietyRenderer(
 
         var idx = 0
         for (p in engine.players) {
-            if (idx >= 14) break
+            if (!p.active || idx >= 14) continue
             shadowUniformBuffer[idx * 4] = p.x + 0.12f
             shadowUniformBuffer[idx * 4 + 1] = p.z - 0.08f
             shadowUniformBuffer[idx * 4 + 2] = 0.72f + p.y * 0.18f
@@ -349,9 +380,12 @@ class SocietyRenderer(
         GLES30.glUniformMatrix4fv(saViewProj, 1, false, viewProjMatrix, 0)
         GLES30.glUniform3f(saCamPos, camPosX, camPosY, camPosZ)
         GLES30.glUniform1f(saTime, elapsedTime)
+        val excitement = engine.crowdExcitement.coerceIn(0f, 1f)
         val isGoal = engine.phase == MatchPhase.GOAL_CELEBRATION
-        GLES30.glUniform1f(saCheerAmp, if (isGoal) 0.45f else 0.06f)
-        GLES30.glUniform1f(saCheerFreq, if (isGoal) 11.0f else 2.2f)
+        val amp = if (isGoal) 0.48f else (0.06f + excitement * 0.26f)
+        val freq = if (isGoal) 11.5f else (2.4f + excitement * 5.8f)
+        GLES30.glUniform1f(saCheerAmp, amp)
+        GLES30.glUniform1f(saCheerFreq, freq)
         batch.draw()
     }
 
@@ -386,6 +420,8 @@ class SocietyRenderer(
 
         val isHome = p.team == Team.HOME
         val isGk = p.role == PlayerRole.GK
+        val homeKit = engine.currentHomeKit()
+        val awayClub = engine.awayClub
 
         val jerseyR: Float; val jerseyG: Float; val jerseyB: Float
         val accentR: Float; val accentG: Float; val accentB: Float
@@ -405,15 +441,15 @@ class SocietyRenderer(
                 pattern = 1
             }
             isHome -> {
-                jerseyR = 0.52f; jerseyG = 0.66f; jerseyB = 0.86f
-                accentR = 0.11f; accentG = 0.13f; accentB = 0.17f
-                shortsR = 0.11f; shortsG = 0.13f; shortsB = 0.17f
+                jerseyR = homeKit.primaryR; jerseyG = homeKit.primaryG; jerseyB = homeKit.primaryB
+                accentR = homeKit.accentR; accentG = homeKit.accentG; accentB = homeKit.accentB
+                shortsR = homeKit.shortsR; shortsG = homeKit.shortsG; shortsB = homeKit.shortsB
                 pattern = 1
             }
             else -> {
-                jerseyR = 0.80f; jerseyG = 0.14f; jerseyB = 0.19f
-                accentR = 0.96f; accentG = 0.97f; accentB = 0.98f
-                shortsR = 0.72f; shortsG = 0.13f; shortsB = 0.18f
+                jerseyR = awayClub.jerseyR; jerseyG = awayClub.jerseyG; jerseyB = awayClub.jerseyB
+                accentR = awayClub.accentR; accentG = awayClub.accentG; accentB = awayClub.accentB
+                shortsR = awayClub.shortsR; shortsG = awayClub.shortsG; shortsB = awayClub.shortsB
                 pattern = 2
             }
         }
@@ -485,10 +521,8 @@ class SocietyRenderer(
             Matrix.scaleM(tempMatrix, 0, 0.145f, 0.16f, 0.145f)
             drawMesh(capsule, tempMatrix)
 
-            val shoeR = if (p.isUserControlled) 0.14f else 0.13f
-            val shoeG = if (p.isUserControlled) 0.85f else 0.15f
-            val shoeB = if (p.isUserControlled) 0.28f else 0.18f
-            setupCharShader(shoeR, shoeG, shoeB, shininess = 42f, rim = 0.38f)
+            // Custom cleats color!
+            setupCharShader(app.bootR, app.bootG, app.bootB, shininess = 46f, rim = 0.40f)
             System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
             Matrix.translateM(tempMatrix, 0, 0f, -0.32f, 0.07f)
             Matrix.scaleM(tempMatrix, 0, 0.105f, 0.075f, 0.175f)
@@ -679,10 +713,6 @@ class SocietyRenderer(
         GLES30.glDepthMask(true)
     }
 
-    /**
-     * Combines all static smooth stadium structures & animated cheering spectators
-     * into one single GPU buffer so the entire arena draws in 1 call!
-     */
     private fun buildBatchedStadium(
         sphere: MeshBuilder.RawMesh,
         torso: MeshBuilder.RawMesh,
@@ -692,7 +722,6 @@ class SocietyRenderer(
         val batch = MeshBuilder.StaticBatchBuilder()
         val m = FloatArray(16)
 
-        // 1. Night city buildings & warm glowing windows
         val buildings = arrayOf(
             floatArrayOf(-26f, 8.5f, -31f, 7.5f, 17f, 4.5f),
             floatArrayOf(-17f, 6.0f, -33f, 8.0f, 12f, 4.5f),
@@ -717,7 +746,6 @@ class SocietyRenderer(
             batch.add(sphere, m, 0.08f, 0.20f, 0.13f)
         }
 
-        // 2. Bleacher risers (far & left/right)
         for (tier in 0..2) {
             Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, 0f, 0.65f + tier * 0.95f, -20.0f - tier * 1.35f)
             Matrix.scaleM(m, 0, 50f, 0.9f, 1.35f)
@@ -731,7 +759,6 @@ class SocietyRenderer(
             }
         }
 
-        // 3. Cheering rounded chibi spectators (animated in vertex shader via cheerWeight = 1f!)
         val shirts = arrayOf(
             floatArrayOf(0.48f, 0.66f, 0.88f), floatArrayOf(0.80f, 0.18f, 0.22f),
             floatArrayOf(0.92f, 0.94f, 0.96f), floatArrayOf(0.92f, 0.74f, 0.16f),
@@ -771,7 +798,6 @@ class SocietyRenderer(
             }
         }
 
-        // 4. Perimeter advertising boards
         val boardCols = arrayOf(
             floatArrayOf(0.92f, 0.94f, 0.96f), floatArrayOf(0.95f, 0.78f, 0.14f),
             floatArrayOf(0.14f, 0.38f, 0.68f), floatArrayOf(0.78f, 0.16f, 0.20f), floatArrayOf(0.16f, 0.18f, 0.22f)
@@ -792,7 +818,6 @@ class SocietyRenderer(
             }
         }
 
-        // 5. Dugouts & center table
         for (dx in floatArrayOf(-8.2f, 8.2f)) {
             Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, dx, 0.62f, -18.25f); Matrix.scaleM(m, 0, 5.4f, 0.16f, 0.68f)
             batch.add(box, m, 0.56f, 0.37f, 0.20f)
@@ -808,7 +833,6 @@ class SocietyRenderer(
         Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, 0f, 0.55f, -18.1f); Matrix.scaleM(m, 0, 2.2f, 1.05f, 0.9f)
         batch.add(box, m, 0.14f, 0.42f, 0.78f)
 
-        // 6. Fence poles & rails
         for (i in -6..6) {
             Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, i * 4.4f, 2.8f, -17.55f); Matrix.scaleM(m, 0, 0.09f, 5.6f, 0.09f)
             batch.add(cylinder, m, 0.55f, 0.60f, 0.66f)
@@ -826,7 +850,6 @@ class SocietyRenderer(
             batch.add(cylinder, m, 0.55f, 0.60f, 0.66f)
         }
 
-        // 7. Floodlight towers + emissive bulbs
         val towers = arrayOf(
             floatArrayOf(-16.5f, -24.5f), floatArrayOf(16.5f, -24.5f),
             floatArrayOf(-29.0f, -16.0f), floatArrayOf(29.0f, -16.0f)
@@ -846,7 +869,6 @@ class SocietyRenderer(
             }
         }
 
-        // 8. Left & Right rounded cylindrical 3D goals
         val hw = PitchSpec.GOAL_HALF_WIDTH; val gh = PitchSpec.GOAL_HEIGHT; val gd = PitchSpec.GOAL_DEPTH; val pr = 0.085f
         for (goalPair in arrayOf(Pair(-PitchSpec.HALF_LENGTH, 1f), Pair(PitchSpec.HALF_LENGTH, -1f))) {
             val gx = goalPair.first; val sign = goalPair.second
@@ -873,7 +895,6 @@ class SocietyRenderer(
             batch.add(cylinder, m, 0.92f, 0.94f, 0.96f)
         }
 
-        // 9. Corner flags
         for (c in arrayOf(
             floatArrayOf(-PitchSpec.HALF_LENGTH, -PitchSpec.HALF_WIDTH),
             floatArrayOf(PitchSpec.HALF_LENGTH, -PitchSpec.HALF_WIDTH),
