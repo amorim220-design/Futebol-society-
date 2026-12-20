@@ -66,7 +66,10 @@ out vec2 vUv;
 void main() {
     vec4 wp = uModel * vec4(aPos, 1.0);
     vWorldPos = wp.xyz;
-    vWorldNormal = normalize(mat3(uModel) * aNormal);
+    // The models use orthogonal axes with different scales.
+    mat3 m = mat3(uModel);
+    vec3 scale2 = vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2]));
+    vWorldNormal = normalize(m * (aNormal / max(scale2, vec3(0.000001))));
     vLocalPos = aPos;
     vUv = aUv;
     gl_Position = uViewProj * wp;
@@ -85,11 +88,25 @@ uniform vec3 uCamPos;
 uniform vec3 uBaseColor;
 uniform vec3 uAccentColor;
 uniform int uPattern;
+uniform int uNumber;
 uniform float uShininess;
 uniform float uRimStrength;
 uniform float uAlpha;
 
 out vec4 fragColor;
+
+// Seven segments, antialiased in torso space. No per-frame number textures.
+float shirtDigit(vec2 p, int digit) {
+    const int masks[10] = int[10](63,6,91,79,102,109,125,7,127,111);
+    int mask = masks[clamp(digit,0,9)];
+    float horizontal = min(abs(p.y), abs(abs(p.y)-0.80));
+    int hBit = abs(p.y) < 0.40 ? 64 : (p.y > 0.0 ? 1 : 8);
+    int vBit = p.x > 0.0 ? (p.y > 0.0 ? 2 : 4) : (p.y > 0.0 ? 32 : 16);
+    float h = (mask & hBit) != 0 ? max(horizontal,abs(p.x)-0.31) : 2.0;
+    float v = (mask & vBit) != 0 ? max(abs(abs(p.x)-0.38),abs(abs(p.y)-0.4)-0.32) : 2.0;
+    float aa = clamp(max(fwidth(p.x), fwidth(p.y))*0.48,0.025,0.22);
+    return 1.0-smoothstep(0.112-aa,0.112+aa,min(h,v));
+}
 
 void main() {
     vec3 N = normalize(vWorldNormal);
@@ -112,6 +129,20 @@ void main() {
         return;
     }
 
+    if (uPattern == 1 || uPattern == 2) {
+        vec2 fabric = vLocalPos.xy;
+        float trim = 1.0-smoothstep(0.012,0.028,abs(fabric.y-0.225));
+        albedo = mix(albedo,uAccentColor,trim*0.72);
+        float inkLight = 1.0-step(0.58,dot(uBaseColor,vec3(0.2126,0.7152,0.0722)));
+        vec3 ink = mix(vec3(0.025,0.045,0.11),vec3(1.0),inkLight);
+        vec2 xy = vec2(-fabric.x, fabric.y+0.045) / 0.227;
+        bool two = uNumber >= 10;
+        int digit = two && xy.x < 0.0 ? uNumber / 10 : uNumber % 10;
+        if (two) xy.x -= (xy.x < 0.0 ? -0.61 : 0.61);
+        float printMask = shirtDigit(xy,digit)*step(vLocalPos.z,-0.1);
+        float badge = (1.0-smoothstep(0.056,0.073,length(fabric-vec2(0.185,0.095))))*step(0.1,vLocalPos.z);
+        albedo = mix(albedo,ink,max(printMask,badge));
+    }
     vec3 L1 = normalize(vec3(-0.35, 0.88, 0.48));
     vec3 L2 = normalize(vec3(0.55, 0.78, -0.32));
 
@@ -285,12 +316,15 @@ void main() {
     float microGrass = (n1 * 0.65 + n2 * 0.35) - 0.5;
 
     bool inPitch = (abs(p.x) <= halfLen + 0.14) && (abs(p.y) <= halfWid + 0.14);
-    vec3 grassLight = vec3(0.27, 0.57, 0.19);
-    vec3 grassDark  = vec3(0.20, 0.45, 0.15);
-    vec3 apronGrass = vec3(0.16, 0.34, 0.13);
+    vec3 grassLight = vec3(0.235, 0.538, 0.229);
+    vec3 grassDark  = vec3(0.179, 0.462, 0.207);
+    vec3 apronGrass = vec3(0.086, 0.305, 0.176);
 
     vec3 turf = mix(grassDark, grassLight, stripe);
-    turf += microGrass * vec3(0.035, 0.055, 0.022);
+    float blade = hash21(floor(p*vec2(42.0,21.0))) - 0.5;
+    float detail = 1.0-smoothstep(0.035,0.14,length(fwidth(p)));
+    turf += microGrass * vec3(0.05,0.078,0.035) + blade*detail*vec3(0.075,0.10,0.057);
+    turf *= 1.0-0.12*smoothstep(0.65,1.12,length(p/vec2(26.0,18.0)));
 
     float outDist = max(abs(p.x) - halfLen, abs(p.y) - halfWid);
     float apronMask = smoothstep(0.05, 0.35, outDist);
@@ -373,7 +407,8 @@ void main() {
         vec2 dp = (p - s.xy) / max(s.z, 0.05);
         dp.x *= 0.86;
         float d2 = dot(dp, dp);
-        float sh = exp(-d2 * 2.4) * s.w;
+        vec2 castOffset = (dp - vec2(0.47,-0.34)) * vec2(0.76,1.14);
+        float sh = (0.78*exp(-d2*3.6) + 0.36*exp(-dot(castOffset,castOffset)*1.55))*s.w;
         shadowAcc = max(shadowAcc, sh);
     }
     color *= (1.0 - shadowAcc * 0.58);
@@ -551,7 +586,7 @@ void main() {
         float core = exp(-r2 * 6.5);
         float halo = exp(-r2 * 1.8) * 0.45;
         float r = sqrt(r2);
-        float alpha = clamp(core + halo, 0.0, 1.0) * smoothstep(1.0, 0.6, r);
+        float alpha = clamp(core + halo, 0.0, 1.0) * (1.0 - smoothstep(0.6, 1.0, r));
         vec3 col = mix(uColorB, uColorA, core);
         fragColor = vec4(col, alpha);
     }

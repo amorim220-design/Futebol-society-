@@ -37,6 +37,7 @@ class SocietyRenderer(
 
     private var cModel = 0; private var cViewProj = 0; private var cCamPos = 0
     private var cBaseCol = 0; private var cAccentCol = 0; private var cPattern = 0
+    private var cNumber = 0
     private var cShininess = 0; private var cRim = 0; private var cAlpha = 0
 
     private var saViewProj = 0; private var saCamPos = 0
@@ -135,6 +136,7 @@ class SocietyRenderer(
         cCamPos = GLES30.glGetUniformLocation(charProgram, "uCamPos")
         cBaseCol = GLES30.glGetUniformLocation(charProgram, "uBaseColor")
         cAccentCol = GLES30.glGetUniformLocation(charProgram, "uAccentColor")
+        cNumber = GLES30.glGetUniformLocation(charProgram, "uNumber")
         cPattern = GLES30.glGetUniformLocation(charProgram, "uPattern")
         cShininess = GLES30.glGetUniformLocation(charProgram, "uShininess")
         cRim = GLES30.glGetUniformLocation(charProgram, "uRimStrength")
@@ -248,10 +250,10 @@ class SocietyRenderer(
         when (phase) {
             MatchPhase.CUSTOMIZE_SHOWCASE -> {
                 // Close-up 3D hero turntable framing P1 cleanly on the left half of screen!
-                targetLookX = p1.x + 1.25f
+                targetLookX = p1.x + 0.68f * screenAspect
                 targetLookY = 1.05f
                 targetLookZ = p1.z
-                targetCamX = p1.x + 1.15f + sin(elapsedTime * 0.45f) * 0.55f
+                targetCamX = targetLookX
                 targetCamY = 1.75f
                 targetCamZ = p1.z + 4.35f
                 fov = 34f
@@ -277,20 +279,23 @@ class SocietyRenderer(
                 fov = 34f
             }
             else -> {
+                val stretch = (abs(ball.x - p1.x) / 38f).coerceIn(0f, 1f)
+                val lookAhead = (ball.vx * 0.075f).coerceIn(-1.65f, 1.65f)
                 targetLookX = if (isBroadcast) {
-                    (ball.x * 0.42f + p1.x * 0.14f).coerceIn(-10.5f, 10.5f)
+                    (ball.x * 0.46f + p1.x * 0.32f + lookAhead).coerceIn(-10.5f, 10.5f)
                 } else {
-                    (ball.x * 0.55f + p1.x * 0.35f).coerceIn(-15.5f, 15.5f)
+                    (ball.x * 0.48f + p1.x * 0.44f + lookAhead).coerceIn(-15.5f, 15.5f)
                 }
                 targetLookY = 0.35f
                 targetLookZ = if (isBroadcast) {
-                    (ball.z * 0.16f - 1.2f).coerceIn(-3.5f, 2.2f)
+                    (ball.z * 0.28f + p1.z * 0.21f + 0.8f).coerceIn(-5.5f, 7.5f)
                 } else {
-                    (ball.z * 0.32f + p1.z * 0.18f - 0.8f).coerceIn(-6.0f, 5.0f)
+                    (ball.z * 0.34f + p1.z * 0.40f + 0.7f).coerceIn(-9.0f, 10.5f)
                 }
                 targetCamX = targetLookX * (if (isBroadcast) 0.72f else 0.88f)
-                targetCamY = if (isBroadcast) 16.4f else 12.6f
-                targetCamZ = targetLookZ + (if (isBroadcast) 25.2f else 20.0f)
+                val pullback = 1f + stretch * 0.26f + (1.75f - screenAspect).coerceIn(0f,0.45f)*0.40f
+                targetCamY = (if (isBroadcast) 19.6f else 13.4f) * pullback
+                targetCamZ = targetLookZ + (if (isBroadcast) 26.2f else 20.4f) * pullback
                 fov = if (isBroadcast) 37.5f else 40.5f
             }
         }
@@ -456,7 +461,8 @@ class SocietyRenderer(
 
         val runAmp = p.speedNorm.coerceIn(0f, 1.25f)
         val stride = sin(p.animPhase) * runAmp
-        val bob = abs(sin(p.animPhase)) * 0.09f * runAmp
+        val bob = abs(sin(p.animPhase)) * 0.074f * runAmp +
+            0.012f * (1f - runAmp.coerceAtMost(1f)) * sin(elapsedTime * 2.9f + p.id)
         val leanForward = runAmp * 13f + p.dribbleAnim * 10f
         val spinExtra = p.dribbleAnim * 360f
         val diveRoll = p.diveAnim * p.diveDir * 68f
@@ -473,6 +479,7 @@ class SocietyRenderer(
         }
 
         // Torso
+        GLES30.glUniform1i(cNumber, p.appearance.number)
         setupCharShader(jerseyR, jerseyG, jerseyB, accentR, accentG, accentB, pattern = pattern, shininess = 22f, rim = 0.42f)
         System.arraycopy(rootMatrix, 0, tempMatrix, 0, 16)
         Matrix.translateM(tempMatrix, 0, 0f, 0.94f, 0f)
@@ -593,7 +600,33 @@ class SocietyRenderer(
             drawMesh(sphere, tempMatrix)
         }
 
-        setupCharShader(app.hairR, app.hairG, app.hairB, shininess = 38f, rim = 0.42f)
+        // Spend extra draw calls only on the close-up and on the controlled player.
+        if (p.isUserControlled) {
+            fun detail(x: Float, y: Float, z: Float, w: Float, h: Float, d: Float, tilt: Float = 0f) {
+                System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
+                Matrix.translateM(tempMatrix, 0, x, y, z)
+                if (tilt != 0f) Matrix.rotateM(tempMatrix, 0, tilt, 0f, 0f, 1f)
+                Matrix.scaleM(tempMatrix, 0, w, h, d)
+                drawMesh(sphere, tempMatrix)
+            }
+            setupCharShader(app.skinR, app.skinG * 0.90f, app.skinB * 0.91f, shininess = 36f, rim = 0.08f)
+            detail(0f, -0.060f, 0.332f, 0.039f, 0.038f, 0.036f)
+            for (side in -1..1 step 2) detail(side * 0.342f, -0.04f, 0f, 0.05f, 0.077f, 0.051f)
+            setupCharShader(0.19f, 0.062f, 0.045f, shininess = 48f, rim = 0.04f)
+            detail(0f, -0.155f, 0.309f, 0.064f, 0.011f, 0.012f)
+            for (side in -1..1 step 2) {
+                detail(side * 0.066f, -0.147f, 0.303f, 0.031f, 0.010f, 0.012f, side * 22f)
+                detail(side * 0.122f, 0.121f, 0.301f, 0.068f, 0.015f, 0.021f, side * 9f)
+            }
+            setupCharShader(1f, 1f, 1f, shininess = 42f)
+            for (side in -1..1 step 2) detail(side * 0.12f - 0.009f, 0.042f, 0.354f, 0.011f, 0.013f, 0.009f)
+            setupCharShader(app.hairR, app.hairG, app.hairB, shininess = 48f, rim = 0.21f)
+            if (app.hairVolume > 1.08f) {
+                for (i in -1..1) detail(0.116f * i, 0.269f * app.hairVolume + i * 0.024f,
+                    0.152f, 0.17f, 0.11f * app.hairVolume, 0.16f, 24f)
+            }
+        }
+        setupCharShader(app.hairR, app.hairG, app.hairB, shininess = 48f, rim = 0.28f)
         System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
         Matrix.translateM(tempMatrix, 0, 0f, 0.03f, -0.01f)
         Matrix.scaleM(tempMatrix, 0, 0.36f, 0.37f * app.hairVolume, 0.355f)

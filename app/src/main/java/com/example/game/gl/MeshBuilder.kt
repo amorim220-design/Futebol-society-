@@ -214,7 +214,7 @@ object MeshBuilder {
                 val u = j.toFloat() / slices
                 val theta = u * (2.0 * PI).toFloat()
                 val cx = cos(theta); val cz = sin(theta)
-                val frontOpen = ((cz + 0.15f).coerceAtLeast(0f)) * v * 0.42f
+                val frontOpen = ((cz + 0.15f).coerceAtLeast(0f)) * v * 0.64f
                 val effectivePhi = (phi - frontOpen).coerceAtLeast(0f)
                 val sp = sin(effectivePhi); val cp = cos(effectivePhi)
                 val quiff = if (cz > 0.1f && cp > 0.35f) 0.14f * cz * cp else 0f

@@ -41,14 +41,14 @@ class SoundEngine {
     private val levelUpPcm: ShortArray by lazy { synthLevelUpChime() }
     private val ambienceLoopPcm: ShortArray by lazy { synthCrowdAmbienceLoop() }
 
-    fun playPass() = playAsync(kickPcm, 0.72f)
-    fun playShot() = playAsync(shotPcm, 0.95f)
-    fun playWhistle() = playAsync(whistlePcm, 0.65f)
-    fun playPostClang() = playAsync(postPcm, 0.85f)
-    fun playGoalRoar() = playAsync(goalRoarPcm, 0.98f)
-    fun playCrowdChant() = playAsync(crowdChantPcm, 0.86f)
-    fun playCrowdOoh() = playAsync(crowdOohPcm, 0.80f)
-    fun playLevelUp() = playAsync(levelUpPcm, 0.75f)
+    fun playPass() = playAsync(0.72f) { kickPcm }
+    fun playShot() = playAsync(0.95f) { shotPcm }
+    fun playWhistle() = playAsync(0.65f) { whistlePcm }
+    fun playPostClang() = playAsync(0.85f) { postPcm }
+    fun playGoalRoar() = playAsync(0.98f) { goalRoarPcm }
+    fun playCrowdChant() = playAsync(0.86f) { crowdChantPcm }
+    fun playCrowdOoh() = playAsync(0.80f) { crowdOohPcm }
+    fun playLevelUp() = playAsync(0.75f) { levelUpPcm }
 
     fun setCrowdAmbiencePlaying(playing: Boolean) {
         val shouldPlay = playing && enabled
@@ -109,10 +109,12 @@ class SoundEngine {
             }
     }
 
-    private fun playAsync(pcm: ShortArray, volume: Float) {
+    private fun playAsync(volume: Float, samples: () -> ShortArray) {
         if (!enabled) return
         executor.execute {
             try {
+                if (!enabled) return@execute
+                val pcm = samples()
                 val track = createStaticTrack(pcm)
                 track.setVolume(volume)
                 track.play()

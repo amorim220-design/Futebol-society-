@@ -50,10 +50,18 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      // Optional side-by-side build for playtesting without touching an AI Studio install.
+      if (providers.gradleProperty("societyPreview").isPresent) {
+        applicationIdSuffix = ".preview"
+        versionNameSuffix = "-preview"
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
     }
+  }
+  if (providers.gradleProperty("societyPreview").isPresent) {
+    sourceSets.getByName("debug").res.srcDir("src/preview/res")
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11

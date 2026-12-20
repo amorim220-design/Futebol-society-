@@ -41,6 +41,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +73,7 @@ import com.example.ui.theme.TurfBright
 @Composable
 fun PlayerCustomizeScreen(
     profile: PlayerProfile,
+    onRotate: (Float) -> Unit,
     onUpdateProfile: ((PlayerProfile) -> PlayerProfile) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -83,6 +86,13 @@ fun PlayerCustomizeScreen(
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(0.46f).testTag("rotate_model")
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { change, amount ->
+                    change.consume()
+                    onRotate(amount * 6.283185f / size.width.coerceAtLeast(1))
+                }
+            })
         // Left-side minimal title & live 3D showcase badge (leaves 3D character fully visible!)
         Column(
             verticalArrangement = Arrangement.SpaceBetween,
@@ -121,6 +131,7 @@ fun PlayerCustomizeScreen(
                         text = "${profile.name}  #${profile.jerseyNumber}",
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, color = Color.White)
                     )
+                    Text("Arraste para girar", color = Color.White, fontSize = 11.sp)
                     Text(
                         text = "${profile.position.code} • OVR ${profile.overallRating} • ${AppearancePresets.homeKits[profile.homeKitIdx].name}",
                         style = MaterialTheme.typography.labelSmall.copy(color = StaminaGold)
@@ -147,6 +158,8 @@ fun PlayerCustomizeScreen(
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
             ) {
+                ReferencePanel(onUpdateProfile)
+
                 // Player Name input
                 OutlinedTextField(
                     value = profile.name,

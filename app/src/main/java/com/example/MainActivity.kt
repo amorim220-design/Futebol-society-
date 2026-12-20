@@ -128,6 +128,7 @@ fun SocietyGameScreen(
 
             AppScreen.CUSTOMIZE -> {
                 PlayerCustomizeScreen(
+                    onRotate = viewModel.engine::rotatePreview,
                     profile = profile,
                     onUpdateProfile = viewModel::updateProfile,
                     onBack = { viewModel.navigateTo(AppScreen.MENU) }
