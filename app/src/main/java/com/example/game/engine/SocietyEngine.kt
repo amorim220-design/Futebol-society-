@@ -8,34 +8,30 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Core 7v7 Society Soccer physics & AI engine supporting:
- * - MENU_PREVIEW & CUSTOMIZE_SHOWCASE live 3D modes
- * - TRAINING mode (free practice with live XP accumulation)
- * - QUICK_MATCH (7v7 against chosen rival club & difficulty)
- * - CHAMPIONSHIP (knockout cup matches with Golden Goal sudden death on draws)
- * - Full RPG attribute scaling from PlayerProfile + dynamic reactive shouting crowd events
+ * Core 7v7 Society Soccer physics & AI engine.
+ * Enforces "Be A Pro" single-player control (P1 = Home #10 ATK) while all other
+ * 13 players (6 Home teammates + 7 Away opponents) are driven by smart role-based AI.
  */
 class SocietyEngine(
-    private val sound: SoundEngine,
-    private val onMatchCompleted: (GameMode, Int, Int, Int, Int, Int) -> Unit
+    private val sound: SoundEngine
 ) {
     val input = PlayerInputState()
     val players: List<PlayerState> = createSquads()
     val ball = BallState()
 
-    @Volatile var profile: PlayerProfile = PlayerProfile()
-        private set
-    @Volatile var gameMode: GameMode = GameMode.QUICK_MATCH
-        private set
-    @Volatile var awayClub: ClubInfo = ClubCatalog.rivals[0]
-        private set
     @Volatile var difficulty: Difficulty = Difficulty.PRO
     @Volatile var cameraMode: CameraMode = CameraMode.BROADCAST
     @Volatile var showRuleHint: Boolean = true
+    @Volatile var graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM
+    @Volatile var showFps: Boolean = true
 
-    var phase: MatchPhase = MatchPhase.MENU_PREVIEW
+    /** Atributos da carreira do P1; afetam velocidade, chute, passe, drible e fôlego. */
+    @Volatile var playerAttributes: PlayerAttributes = CareerRules.attributesForLevel(1)
+
+    var phase: MatchPhase = MatchPhase.KICKOFF
         private set
     private var prePausePhase: MatchPhase = MatchPhase.PLAYING
 
@@ -45,190 +41,103 @@ class SocietyEngine(
         private set
     var lastScoringTeam: Team? = null
         private set
-    var lastScorerWasP1: Boolean = false
-        private set
 
     private var matchTimeRemaining: Float = PitchSpec.MATCH_DURATION_SECONDS.toFloat()
-    private var phaseTimer: Float = 1.2f
-    private var inGoldenGoal: Boolean = false
+    private var phaseTimer: Float = 1.25f
 
+    // Shot charge & Call-for-pass state
     private var shotCharge: Float = 0f
     var p1CallPassPulse: Float = 0f
         private set
     private var p1CallPassRequestTimer: Float = 0f
 
+    // Net ripple effects for renderer
     var leftNetRipple: Float = 0f
         private set
     var rightNetRipple: Float = 0f
         private set
 
-    // Reactive crowd shouting / chanting energy
-    var crowdExcitement: Float = 0.25f
-        private set
-    private var crowdChantCooldown: Float = 6.0f
-    private var crowdChantBannerTimer: Float = 0f
-
     // Match statistics
     private var homeShots: Int = 0
     private var awayShots: Int = 0
-    private var p1Goals: Int = 0
     private var p1Passes: Int = 0
     private var p1Dribbles: Int = 0
+    private var p1Goals: Int = 0
+    private var p1Assists: Int = 0
+    private var assistCandidateId: Int = -1
+    private var assistWindowTimer: Float = 0f
+    private var feedbackText: String = ""
+    private var feedbackTimer: Float = 0f
     private var homePossessionTime: Float = 1f
     private var awayPossessionTime: Float = 1f
-    private var matchReported: Boolean = false
 
     init {
-        applyProfile(profile)
-        enterMenuPreview()
+        resetKickoff(startingTeam = Team.HOME)
     }
 
-    fun currentHomeKit(): AppearancePresets.KitPalette =
-        AppearancePresets.homeKits[profile.homeKitIdx.coerceIn(0, AppearancePresets.homeKits.lastIndex)]
-
-    fun applyProfile(newProfile: PlayerProfile) {
-        profile = newProfile
-        val p1 = players[0]
-        p1.appearance = newProfile.toPlayerAppearance()
-        p1.homeX = newProfile.position.homeX
-        p1.homeZ = newProfile.position.homeZ
+    fun applyPlayerProfile(appearance: PlayerAppearance, attributes: PlayerAttributes) {
+        players[0].appearance = appearance
+        playerAttributes = attributes
     }
 
-    fun enterMenuPreview() {
-        phase = MatchPhase.MENU_PREVIEW
-        sound.setCrowdAmbiencePlaying(false)
-        for (p in players) {
-            p.active = true
-            p.x = p.homeX
-            p.y = 0f
-            p.z = p.homeZ
-            p.vx = 0f; p.vz = 0f
-            p.speedNorm = 0f
-            p.celebrateAnim = 0f
-            p.diveAnim = 0f
-            p.facing = if (p.team == Team.HOME) (PI * 0.5).toFloat() else (-PI * 0.5).toFloat()
-        }
-        ball.x = 0f; ball.y = PitchSpec.BALL_RADIUS; ball.z = 0f
-        ball.vx = 0f; ball.vy = 0f; ball.vz = 0f
-        ball.ownerId = -1
-        crowdExcitement = 0.2f
-    }
-
-    fun enterCustomizeShowcase() {
-        phase = MatchPhase.CUSTOMIZE_SHOWCASE
-        sound.setCrowdAmbiencePlaying(false)
-        for (p in players) {
-            p.active = p.isUserControlled
-        }
-        val p1 = players[0]
-        p1.x = 0f; p1.y = 0f; p1.z = 0f
-        p1.vx = 0f; p1.vz = 0f
-        p1.speedNorm = 0f
-        p1.facing = 0.18f // Facing front-slightly-right toward the hero turntable camera!
-        p1.kickAnim = 0f; p1.dribbleAnim = 0f; p1.celebrateAnim = 0f
-
-        ball.x = -0.68f; ball.y = PitchSpec.BALL_RADIUS; ball.z = 0.42f
-        ball.vx = 0f; ball.vy = 0f; ball.vz = 0f
-        ball.ownerId = -1
-    }
-
-    fun startSession(mode: GameMode, rival: ClubInfo, diff: Difficulty) {
-        gameMode = mode
-        awayClub = rival
-        difficulty = diff
-        homeScore = 0
-        awayScore = 0
-        homeShots = 0
-        awayShots = 0
-        p1Goals = 0
-        p1Passes = 0
-        p1Dribbles = 0
-        homePossessionTime = 1f
-        awayPossessionTime = 1f
-        lastScoringTeam = null
-        lastScorerWasP1 = false
-        inGoldenGoal = false
-        matchReported = false
-        matchTimeRemaining = PitchSpec.MATCH_DURATION_SECONDS.toFloat()
-        shotCharge = 0f
-        p1CallPassPulse = 0f
-        p1CallPassRequestTimer = 0f
-        crowdExcitement = 0.45f
-        crowdChantCooldown = 4.5f
-        crowdChantBannerTimer = 0f
-
-        configureActivePlayersForMode(mode)
-        resetKickoff(Team.HOME)
-        sound.setCrowdAmbiencePlaying(true)
-        sound.playWhistle()
-        if (mode != GameMode.TRAINING) {
-            sound.playCrowdChant()
-            crowdChantBannerTimer = 2.4f
-        }
-    }
-
-    private fun configureActivePlayersForMode(mode: GameMode) {
-        if (mode == GameMode.TRAINING) {
-            // Practice drill: P1 + 2 attacking teammates + Away GK + 2 light defenders
-            val activeIds = setOf(0, 5, 6, 7, 8, 9)
-            for (p in players) {
-                p.active = p.id in activeIds
-            }
-        } else {
-            for (p in players) {
-                p.active = true
-            }
-        }
-    }
-
-    fun finishTrainingEarly() {
-        if (gameMode != GameMode.TRAINING || phase == MatchPhase.FULL_TIME) return
-        phase = MatchPhase.FULL_TIME
-        sound.setCrowdAmbiencePlaying(false)
-        sound.playWhistle()
-        reportCompletionOnce()
+    private fun showFeedback(text: String, seconds: Float = 1.15f) {
+        feedbackText = text
+        feedbackTimer = seconds
     }
 
     fun togglePause() {
-        if (phase == MatchPhase.FULL_TIME || phase == MatchPhase.MENU_PREVIEW || phase == MatchPhase.CUSTOMIZE_SHOWCASE) return
+        if (phase == MatchPhase.FULL_TIME) return
         if (phase == MatchPhase.PAUSED) {
             phase = prePausePhase
-            sound.setCrowdAmbiencePlaying(true)
         } else {
             prePausePhase = phase
             phase = MatchPhase.PAUSED
-            sound.setCrowdAmbiencePlaying(false)
         }
     }
 
     fun setPaused(paused: Boolean) {
-        if (phase == MatchPhase.FULL_TIME || phase == MatchPhase.MENU_PREVIEW || phase == MatchPhase.CUSTOMIZE_SHOWCASE) return
+        if (phase == MatchPhase.FULL_TIME) return
         if (paused && phase != MatchPhase.PAUSED) {
             prePausePhase = phase
             phase = MatchPhase.PAUSED
-            sound.setCrowdAmbiencePlaying(false)
         } else if (!paused && phase == MatchPhase.PAUSED) {
             phase = prePausePhase
-            sound.setCrowdAmbiencePlaying(true)
         }
     }
 
     fun restartMatch() {
-        startSession(gameMode, awayClub, difficulty)
+        homeScore = 0
+        awayScore = 0
+        homeShots = 0
+        awayShots = 0
+        p1Passes = 0
+        p1Dribbles = 0
+        p1Goals = 0
+        p1Assists = 0
+        assistCandidateId = -1
+        assistWindowTimer = 0f
+        feedbackText = ""
+        feedbackTimer = 0f
+        homePossessionTime = 1f
+        awayPossessionTime = 1f
+        lastScoringTeam = null
+        matchTimeRemaining = PitchSpec.MATCH_DURATION_SECONDS.toFloat()
+        shotCharge = 0f
+        p1CallPassPulse = 0f
+        p1CallPassRequestTimer = 0f
+        resetKickoff(Team.HOME)
+        sound.playWhistle()
     }
 
     fun setSoundEnabled(enabled: Boolean) {
         sound.enabled = enabled
-        if (enabled && (phase == MatchPhase.PLAYING || phase == MatchPhase.KICKOFF || phase == MatchPhase.GOAL_CELEBRATION)) {
-            sound.setCrowdAmbiencePlaying(true)
-        }
     }
 
     fun isSoundEnabled(): Boolean = sound.enabled
 
     private fun resetKickoff(startingTeam: Team) {
         phase = MatchPhase.KICKOFF
-        phaseTimer = if (gameMode == GameMode.TRAINING) 0.55f else 1.15f
+        phaseTimer = 1.15f
         leftNetRipple = 0f
         rightNetRipple = 0f
         shotCharge = 0f
@@ -238,43 +147,39 @@ class SocietyEngine(
             p.x = p.homeX
             p.y = 0f
             p.z = p.homeZ
-            p.vx = 0f; p.vz = 0f
+            p.vx = 0f
+            p.vz = 0f
             p.speedNorm = 0f
-            p.kickAnim = 0f; p.dribbleAnim = 0f; p.diveAnim = 0f; p.celebrateAnim = 0f
-            p.stunTimer = 0f; p.tackleCooldown = 0f
+            p.kickAnim = 0f
+            p.dribbleAnim = 0f
+            p.diveAnim = 0f
+            p.celebrateAnim = 0f
+            p.stunTimer = 0f
+            p.tackleCooldown = 0f
             p.stamina = 1f
             p.facing = if (p.team == Team.HOME) (PI * 0.5).toFloat() else (-PI * 0.5).toFloat()
         }
 
-        if (gameMode == GameMode.TRAINING) {
-            // Position P1 in prime attacking zone facing goal with teammates supporting on flanks
-            val p1 = players[0]
-            p1.x = 3.5f; p1.z = 0.0f
-            players[5].x = 5.5f; players[5].z = -7.2f
-            players[6].x = 5.5f; players[6].z = 7.2f
-            players[8].x = 13.8f; players[8].z = -4.2f
-            players[9].x = 13.8f; players[9].z = 4.2f
-            ball.x = p1.x + 0.85f; ball.y = PitchSpec.BALL_RADIUS; ball.z = p1.z
-            ball.vx = 0f; ball.vy = 0f; ball.vz = 0f
-            ball.ownerId = p1.id
-            ball.lastTouchTeam = Team.HOME
-            ball.lastTouchPlayerId = p1.id
-            return
-        }
-
-        ball.x = 0f; ball.y = PitchSpec.BALL_RADIUS; ball.z = 0f
-        ball.vx = 0f; ball.vy = 0f; ball.vz = 0f
+        ball.x = 0f
+        ball.y = PitchSpec.BALL_RADIUS
+        ball.z = 0f
+        ball.vx = 0f
+        ball.vy = 0f
+        ball.vz = 0f
         ball.pickupCooldown = 0f
 
+        // Place kickoff taker right next to center spot
         if (startingTeam == Team.HOME) {
             val p1 = players[0]
-            p1.x = -1.1f; p1.z = 0.2f
+            p1.x = -1.1f
+            p1.z = 0.2f
             ball.ownerId = p1.id
             ball.lastTouchTeam = Team.HOME
             ball.lastTouchPlayerId = p1.id
         } else {
             val awayAtk = players[13]
-            awayAtk.x = 1.1f; awayAtk.z = -0.2f
+            awayAtk.x = 1.1f
+            awayAtk.z = -0.2f
             ball.ownerId = awayAtk.id
             ball.lastTouchTeam = Team.AWAY
             ball.lastTouchPlayerId = awayAtk.id
@@ -282,34 +187,24 @@ class SocietyEngine(
     }
 
     fun update(dt: Float) {
+        // Decay visual effects even during celebrations
         leftNetRipple = (leftNetRipple - dt * 0.9f).coerceAtLeast(0f)
         rightNetRipple = (rightNetRipple - dt * 0.9f).coerceAtLeast(0f)
         p1CallPassPulse = (p1CallPassPulse - dt * 1.35f).coerceAtLeast(0f)
         p1CallPassRequestTimer = (p1CallPassRequestTimer - dt).coerceAtLeast(0f)
-        crowdChantBannerTimer = (crowdChantBannerTimer - dt).coerceAtLeast(0f)
-        crowdChantCooldown = (crowdChantCooldown - dt).coerceAtLeast(0f)
-        crowdExcitement = (crowdExcitement - dt * 0.14f).coerceAtLeast(0.22f)
+        assistWindowTimer = (assistWindowTimer - dt).coerceAtLeast(0f)
+        if (assistWindowTimer <= 0f) assistCandidateId = -1
+        feedbackTimer = (feedbackTimer - dt).coerceAtLeast(0f)
+        if (feedbackTimer <= 0f) feedbackText = ""
 
         when (phase) {
-            MatchPhase.MENU_PREVIEW -> {
-                for (p in players) {
-                    p.animPhase += dt * 2.2f
-                }
-                return
-            }
-            MatchPhase.CUSTOMIZE_SHOWCASE -> {
-                val p1 = players[0]
-                p1.animPhase += dt * 1.6f
-                p1.facing = sin(p1.animPhase * 0.45f) * 0.55f
-                return
-            }
             MatchPhase.PAUSED, MatchPhase.FULL_TIME -> return
             MatchPhase.KICKOFF -> {
                 phaseTimer -= dt
                 updateKickoffIdle(dt)
                 if (phaseTimer <= 0f) {
                     phase = MatchPhase.PLAYING
-                    if (gameMode != GameMode.TRAINING) sound.playWhistle()
+                    sound.playWhistle()
                 }
                 return
             }
@@ -318,75 +213,46 @@ class SocietyEngine(
                 updateGoalCelebration(dt)
                 updateBallPhysics(dt, checkGoals = false)
                 if (phaseTimer <= 0f) {
-                    if (inGoldenGoal) {
-                        phase = MatchPhase.FULL_TIME
-                        sound.setCrowdAmbiencePlaying(false)
-                        sound.playWhistle()
-                        reportCompletionOnce()
-                    } else if (gameMode == GameMode.TRAINING) {
-                        resetKickoff(Team.HOME)
-                    } else {
-                        val concededTeam = if (lastScoringTeam == Team.HOME) Team.AWAY else Team.HOME
-                        resetKickoff(concededTeam)
-                    }
+                    val concededTeam = if (lastScoringTeam == Team.HOME) Team.AWAY else Team.HOME
+                    resetKickoff(concededTeam)
                 }
                 return
             }
-            MatchPhase.PLAYING -> Unit
-        }
-
-        // Countdown match clock (Training has no expiration!)
-        if (gameMode != GameMode.TRAINING) {
-            if (!inGoldenGoal) {
-                matchTimeRemaining = (matchTimeRemaining - dt).coerceAtLeast(0f)
-                if (matchTimeRemaining <= 0f) {
-                    if (gameMode == GameMode.CHAMPIONSHIP && homeScore == awayScore) {
-                        // Exciting Golden Goal overtime in knockout Cup draws!
-                        inGoldenGoal = true
-                        triggerCrowdChant()
-                    } else {
-                        phase = MatchPhase.FULL_TIME
-                        sound.setCrowdAmbiencePlaying(false)
-                        sound.playWhistle()
-                        reportCompletionOnce()
-                        return
-                    }
-                }
+            MatchPhase.PLAYING -> {
+                // Continue full simulation below
             }
         }
 
+        // Countdown match clock
+        matchTimeRemaining = (matchTimeRemaining - dt).coerceAtLeast(0f)
+        if (matchTimeRemaining <= 0f) {
+            phase = MatchPhase.FULL_TIME
+            sound.playWhistle()
+            return
+        }
+
+        // Track possession stats
         if (ball.ownerId >= 0) {
             if (players[ball.ownerId].team == Team.HOME) homePossessionTime += dt
             else awayPossessionTime += dt
         }
 
-        // Periodic organic stadium crowd chant when attacking or match heats up
-        if (crowdChantCooldown <= 0f && (abs(ball.x) > 10f || crowdExcitement > 0.55f)) {
-            triggerCrowdChant()
-        }
-
+        // 1. Update User-Controlled P1
         updateP1(dt)
+
+        // 2. Update all 13 AI Players (6 Home teammates + 7 Away opponents)
         updateAiPlayers(dt)
+
+        // 3. Resolve player-player soft collisions so athletes never stack on top of each other
         resolvePlayerSeparation()
+
+        // 4. Update 3D ball physics, dribbling magnet, tackles, goalposts, and goal detection
         updateBallPhysics(dt, checkGoals = true)
-    }
-
-    private fun triggerCrowdChant() {
-        crowdChantCooldown = 13.5f
-        crowdExcitement = 0.85f
-        crowdChantBannerTimer = 2.6f
-        sound.playCrowdChant()
-    }
-
-    private fun reportCompletionOnce() {
-        if (matchReported) return
-        matchReported = true
-        onMatchCompleted(gameMode, homeScore, awayScore, p1Goals, p1Passes, p1Dribbles)
     }
 
     private fun updateKickoffIdle(dt: Float) {
         for (p in players) {
-            if (p.active) p.animPhase += dt * 1.4f
+            p.animPhase += dt * 1.4f
         }
         if (ball.ownerId >= 0) {
             val owner = players[ball.ownerId]
@@ -398,7 +264,6 @@ class SocietyEngine(
 
     private fun updateGoalCelebration(dt: Float) {
         for (p in players) {
-            if (!p.active) continue
             p.kickAnim = (p.kickAnim - dt * 3f).coerceAtLeast(0f)
             if (p.team == lastScoringTeam) {
                 p.celebrateAnim = (p.celebrateAnim + dt * 2.1f) % 1f
@@ -412,7 +277,6 @@ class SocietyEngine(
 
     private fun updateP1(dt: Float) {
         val p1 = players[0]
-        val prof = profile
         p1.kickAnim = (p1.kickAnim - dt * 3.4f).coerceAtLeast(0f)
         p1.dribbleAnim = (p1.dribbleAnim - dt * 2.2f).coerceAtLeast(0f)
         p1.tackleCooldown = (p1.tackleCooldown - dt).coerceAtLeast(0f)
@@ -423,36 +287,37 @@ class SocietyEngine(
         val iz = input.moveZ
         val mag = hypot(ix, iz).coerceAtMost(1f)
 
+        val staminaMul = playerAttributes.multiplier(playerAttributes.stamina)
         val wantsSprint = input.isSprinting && mag > 0.15f && p1.stamina > 0.05f
         if (wantsSprint) {
-            p1.stamina = (p1.stamina - dt * 0.26f * prof.staminaDrainMultiplier).coerceAtLeast(0f)
+            p1.stamina = (p1.stamina - dt * 0.26f / staminaMul).coerceAtLeast(0f)
         } else {
-            val regenBoost = 1f + (prof.staminaLevel - 1) * 0.04f
-            val regen = (if (mag < 0.15f) 0.25f else 0.14f) * regenBoost
+            val regen = (if (mag < 0.15f) 0.25f else 0.14f) * staminaMul
             p1.stamina = (p1.stamina + dt * regen).coerceAtMost(1f)
         }
 
+        // Skill Dribble burst
         if (input.dribblePressed) {
             input.dribblePressed = false
-            if (p1.dribbleAnim <= 0.05f && p1.stamina >= 0.10f) {
+            val dribbleMul = playerAttributes.multiplier(playerAttributes.dribbling)
+            val dribbleCost = 0.15f / dribbleMul
+            if (p1.dribbleAnim <= 0.05f && p1.stamina >= dribbleCost * 0.8f) {
                 p1.dribbleAnim = 1.0f
-                p1.stamina = (p1.stamina - 0.14f * prof.staminaDrainMultiplier).coerceAtLeast(0f)
+                p1.stamina = (p1.stamina - dribbleCost).coerceAtLeast(0f)
                 if (hasBall) {
                     p1Dribbles++
-                    crowdExcitement = (crowdExcitement + 0.18f).coerceAtMost(1f)
-                    if (p1Dribbles % 3 == 0 && crowdChantCooldown <= 4f) {
-                        triggerCrowdChant()
-                    }
+                    showFeedback("DRIBLE!")
                 }
                 val dirX = if (mag > 0.15f) ix / mag else sin(p1.facing)
                 val dirZ = if (mag > 0.15f) iz / mag else cos(p1.facing)
-                val burst = 11.4f * prof.dribblingMultiplier
+                val burst = 11.8f * dribbleMul
                 p1.vx = dirX * burst
                 p1.vz = dirZ * burst
             }
         }
 
-        val baseSpeed = (if (hasBall) 7.4f else 8.1f) * prof.paceMultiplier
+        val paceMul = playerAttributes.multiplier(playerAttributes.pace)
+        val baseSpeed = (if (hasBall) 7.4f else 8.1f) * paceMul
         val sprintMul = if (wantsSprint) 1.38f else 1.0f
         val dribbleBoost = if (p1.dribbleAnim > 0.2f) 1.24f else 1.0f
         val targetSpeed = baseSpeed * sprintMul * dribbleBoost * (if (p1.stunTimer > 0f) 0.45f else 1f)
@@ -460,7 +325,7 @@ class SocietyEngine(
         val desiredVx = if (mag > 0.08f) (ix / max(mag, 0.01f)) * targetSpeed * mag else 0f
         val desiredVz = if (mag > 0.08f) (iz / max(mag, 0.01f)) * targetSpeed * mag else 0f
 
-        val accel = (dt * 11.5f * prof.dribblingMultiplier.coerceAtMost(1.35f)).coerceAtMost(1f)
+        val accel = (dt * 11.5f * paceMul).coerceAtMost(1f)
         p1.vx += (desiredVx - p1.vx) * accel
         p1.vz += (desiredVz - p1.vz) * accel
 
@@ -468,37 +333,43 @@ class SocietyEngine(
         p1.z = (p1.z + p1.vz * dt).coerceIn(-PitchSpec.HALF_WIDTH + 0.6f, PitchSpec.HALF_WIDTH - 0.6f)
 
         val speed = hypot(p1.vx, p1.vz)
-        p1.speedNorm = (speed / 8.5f).coerceIn(0f, 1.35f)
+        p1.speedNorm = (speed / 8.5f).coerceIn(0f, 1.3f)
         if (speed > 0.35f) {
             val targetFacing = atan2(p1.vx, p1.vz)
             p1.facing = lerpAngle(p1.facing, targetFacing, (dt * 14f).coerceAtMost(1f))
             p1.animPhase += dt * (4.5f + speed * 1.15f)
         } else {
+            // Face the ball smoothly when standing still
             val toBallAngle = atan2(ball.x - p1.x, ball.z - p1.z)
             p1.facing = lerpAngle(p1.facing, toBallAngle, (dt * 7f).coerceAtMost(1f))
         }
 
+        // Shot power charge while holding CHUTE with the ball
         if (hasBall && input.isChargingShot) {
             shotCharge = (shotCharge + dt * 1.25f).coerceAtMost(1f)
         } else if (!input.isChargingShot && !input.shootReleased) {
             shotCharge = (shotCharge - dt * 5f).coerceAtLeast(0f)
         }
 
+        // Handle PASSE / PEDIR PASSE button
         if (input.passPressed) {
             input.passPressed = false
             if (hasBall) {
                 performP1Pass(p1, ix, iz, mag)
             } else {
+                // Ask AI teammate for a pass!
                 p1CallPassPulse = 1.0f
                 p1CallPassRequestTimer = 1.6f
+                // If a Home teammate currently holds the ball, prompt immediate pass
                 if (ball.ownerId > 0 && players[ball.ownerId].team == Team.HOME) {
                     val holder = players[ball.ownerId]
-                    passBallToTarget(holder, p1.x + p1.vx * 0.32f, p1.z + p1.vz * 0.32f, speed = 17.8f)
+                    passBallToTarget(holder, p1.x + p1.vx * 0.32f, p1.z + p1.vz * 0.32f, speed = 17.5f)
                     p1CallPassRequestTimer = 0f
                 }
             }
         }
 
+        // Handle CHUTE / DESARME release
         if (input.shootReleased) {
             input.shootReleased = false
             val power = max(shotCharge, input.shootPowerQueued).coerceIn(0.32f, 1f)
@@ -519,29 +390,38 @@ class SocietyEngine(
         var bestMate: PlayerState? = null
         var bestScore = -999f
         for (mate in players) {
-            if (!mate.active || mate.team != Team.HOME || mate.id == p1.id) continue
+            if (mate.team != Team.HOME || mate.id == p1.id) continue
             val dx = mate.x - p1.x
             val dz = mate.z - p1.z
             val dist = hypot(dx, dz)
             if (dist < 1.8f || dist > 26f) continue
             val dot = (dx / dist) * dirX + (dz / dist) * dirZ
+            // Favor teammates aligned with joystick + slightly favor attacking options over GK
             val roleBonus = if (mate.role == PlayerRole.GK) -0.45f else 0.15f
             val score = dot * 2.2f - dist * 0.045f + roleBonus
-            if (score > bestScore && dot > 0.10f) {
+            if (score > bestScore && dot > 0.12f) {
                 bestScore = score
                 bestMate = mate
             }
         }
 
         p1Passes++
-        val passMul = profile.passingMultiplier
+        showFeedback("PASSE!")
+        val passMul = playerAttributes.multiplier(playerAttributes.passing)
         if (bestMate != null) {
-            val leadX = bestMate.x + bestMate.vx * 0.28f
-            val leadZ = bestMate.z + bestMate.vz * 0.28f
+            // Passe melhor antecipa mais o companheiro e chega mais rápido.
+            val leadSeconds = 0.20f + (playerAttributes.passing - 50) * 0.003f
+            val leadX = bestMate.x + bestMate.vx * leadSeconds.coerceIn(0.18f, 0.42f)
+            val leadZ = bestMate.z + bestMate.vz * leadSeconds.coerceIn(0.18f, 0.42f)
             val dist = hypot(leadX - p1.x, leadZ - p1.z)
-            val passSpeed = ((12.8f + dist * 0.42f) * passMul).coerceIn(13.8f, 23.5f)
+            val passSpeed = ((12.5f + dist * 0.42f) * passMul).coerceIn(13.5f, 23.5f)
+            assistCandidateId = bestMate.id
+            assistWindowTimer = 9f
             passBallToTarget(p1, leadX, leadZ, passSpeed)
         } else {
+            assistCandidateId = -1
+            assistWindowTimer = 0f
+            // Crisp directional through-ball if no teammate directly aligned
             passBallToTarget(p1, p1.x + dirX * 14f, p1.z + dirZ * 14f, 16.5f * passMul)
         }
     }
@@ -549,15 +429,18 @@ class SocietyEngine(
     private fun performP1Shot(p1: PlayerState, power: Float, aimZ: Float) {
         homeShots++
         val goalX = PitchSpec.HALF_LENGTH
+        // Aim toward top or bottom corner using joystick Z, otherwise pick open side away from Away GK
         val awayGk = players[7]
-        val defaultCornerZ = if (awayGk.z >= 0f) -2.05f else 2.05f
-        val targetZ = if (abs(aimZ) > 0.2f) (aimZ * 2.50f).coerceIn(-2.58f, 2.58f) else defaultCornerZ
+        val defaultCornerZ = if (awayGk.z >= 0f) -1.95f else 1.95f
+        val targetZ = if (abs(aimZ) > 0.2f) (aimZ * 2.45f).coerceIn(-2.55f, 2.55f) else defaultCornerZ
 
         val dx = goalX - p1.x
         val dz = targetZ - p1.z
         val dist = hypot(dx, dz).coerceAtLeast(0.5f)
-        val shotSpeed = (19.5f + power * 14.5f) * profile.shootingMultiplier
-        val loftVy = 2.4f + power * 4.7f
+        val shotMul = playerAttributes.multiplier(playerAttributes.shooting)
+        val shotSpeed = (19.5f + power * 14.5f) * shotMul
+        val loftVy = (2.4f + power * 4.9f) * (0.96f + (shotMul - 0.97f) * 0.35f)
+        showFeedback(if (power > 0.78f) "CHUTE FORTE!" else "CHUTE!")
 
         p1.facing = atan2(dx, dz)
         p1.kickAnim = 1.0f
@@ -569,30 +452,28 @@ class SocietyEngine(
         ball.vz = (dz / dist) * shotSpeed
         ball.vy = loftVy
         sound.playShot()
-        crowdExcitement = (crowdExcitement + 0.35f).coerceAtMost(1f)
-        if (power > 0.45f) {
-            sound.playCrowdOoh()
-        }
     }
 
     private fun performP1Tackle(p1: PlayerState) {
-        p1.tackleCooldown = 0.70f
+        p1.tackleCooldown = 0.72f
         p1.kickAnim = 0.85f
         val toBallX = ball.x - p1.x
         val toBallZ = ball.z - p1.z
         val dist = hypot(toBallX, toBallZ).coerceAtLeast(0.01f)
-        p1.vx = (toBallX / dist) * 11.4f * profile.paceMultiplier
-        p1.vz = (toBallZ / dist) * 11.4f * profile.paceMultiplier
+        p1.vx = (toBallX / dist) * 11.2f
+        p1.vz = (toBallZ / dist) * 11.2f
         p1.facing = atan2(toBallX, toBallZ)
 
-        if (dist < 1.90f && ball.y < 1.35f) {
+        if (dist < 1.85f && ball.y < 1.3f) {
             if (ball.ownerId >= 0 && players[ball.ownerId].team == Team.AWAY) {
-                players[ball.ownerId].stunTimer = 0.65f
+                val victim = players[ball.ownerId]
+                victim.stunTimer = 0.65f
             }
             ball.ownerId = p1.id
             ball.lastTouchTeam = Team.HOME
             ball.lastTouchPlayerId = p1.id
             ball.pickupCooldown = 0.20f
+            showFeedback("DESARME!")
             sound.playPass()
         }
     }
@@ -614,13 +495,14 @@ class SocietyEngine(
     }
 
     private fun updateAiPlayers(dt: Float) {
+        // Identify the 1 closest outfield presser per team so players don't clump
         val homePresserId = findClosestOutfieldAi(Team.HOME)
         val awayPresserId = findClosestOutfieldAi(Team.AWAY)
-        val clubBoost = 0.92f + ((awayClub.rating - 75).coerceAtLeast(0) * 0.01f)
-        val diffMul = (if (gameMode == GameMode.TRAINING) 0.72f else difficulty.aiSpeedMul * clubBoost)
+
+        val diffMul = difficulty.aiSpeedMul
 
         for (p in players) {
-            if (!p.active || p.isUserControlled) continue
+            if (p.isUserControlled) continue
             p.kickAnim = (p.kickAnim - dt * 3.4f).coerceAtLeast(0f)
             p.dribbleAnim = (p.dribbleAnim - dt * 2.2f).coerceAtLeast(0f)
             p.diveAnim = (p.diveAnim - dt * 1.5f).coerceAtLeast(0f)
@@ -639,15 +521,10 @@ class SocietyEngine(
             val enemyGoalX = attackDir * PitchSpec.HALF_LENGTH
 
             if (hasBall) {
-                if (gameMode == GameMode.TRAINING && p.team == Team.AWAY) {
-                    // In Training, defenders quickly pass back toward P1 so practice never stalls!
-                    val p1 = players[0]
-                    passBallToTarget(p, p1.x - 1.5f, p1.z, 13.5f)
-                } else {
-                    handleAiWithBall(p, dt, attackDir, enemyGoalX, diffMul)
-                }
+                handleAiWithBall(p, dt, attackDir, enemyGoalX, diffMul)
             } else {
                 val isPresser = (p.id == homePresserId || p.id == awayPresserId) && !teamHasBall
+                // Also let closest home teammate chase a loose ball if P1 is farther
                 val distP1 = hypot(players[0].x - ball.x, players[0].z - ball.z)
                 val distSelf = hypot(p.x - ball.x, p.z - ball.z)
                 val shouldChaseLoose = (ball.ownerId < 0) &&
@@ -659,14 +536,13 @@ class SocietyEngine(
                         (if (p.stunTimer > 0f) 0.45f else 1f)
                     movePlayerToward(p, ball.x, ball.z, chaseSpeed, dt)
 
+                    // Attempt tackle if pressing opponent ball carrier
                     if (ball.ownerId >= 0 && players[ball.ownerId].team != p.team && p.tackleCooldown <= 0f) {
                         val carrier = players[ball.ownerId]
                         val dCarrier = hypot(carrier.x - p.x, carrier.z - p.z)
-                        val evasionThreshold = if (carrier.isUserControlled) 0.25f else 0.35f
-                        if (dCarrier < 1.38f && carrier.dribbleAnim < evasionThreshold) {
-                            p.tackleCooldown = (if (gameMode == GameMode.TRAINING) 2.2f else 1.15f / difficulty.aiReaction)
-                            val dribbleResist = if (carrier.isUserControlled) (1f - (profile.dribblingLevel - 1) * 0.02f).coerceAtLeast(0.65f) else 1f
-                            val stealChance = (if (carrier.isUserControlled) 0.48f * difficulty.aiReaction * dribbleResist else 0.72f)
+                        if (dCarrier < 1.38f && carrier.dribbleAnim < 0.35f) {
+                            p.tackleCooldown = 1.15f / difficulty.aiReaction
+                            val stealChance = if (carrier.isUserControlled) 0.52f * difficulty.aiReaction else 0.72f
                             if ((System.nanoTime() % 100) / 100f < stealChance) {
                                 carrier.stunTimer = 0.45f
                                 ball.ownerId = p.id
@@ -679,11 +555,13 @@ class SocietyEngine(
                         }
                     }
                 } else {
+                    // Dynamic tactical formation positioning
                     val shiftX = ball.x * 0.44f + (if (teamHasBall) attackDir * 3.8f else -attackDir * 2.4f)
                     val shiftZ = ball.z * 0.34f
                     val tx = (p.homeX + shiftX).coerceIn(-PitchSpec.HALF_LENGTH + 3.5f, PitchSpec.HALF_LENGTH - 3.5f)
                     val tz = (p.homeZ + shiftZ).coerceIn(-PitchSpec.HALF_WIDTH + 1.8f, PitchSpec.HALF_WIDTH - 1.8f)
-                    movePlayerToward(p, tx, tz, if (p.team == Team.AWAY) 6.2f * diffMul else 6.4f, dt)
+                    val repositionSpeed = (if (p.team == Team.AWAY) 6.2f * diffMul else 6.4f)
+                    movePlayerToward(p, tx, tz, repositionSpeed, dt)
                 }
             }
         }
@@ -696,7 +574,8 @@ class SocietyEngine(
         enemyGoalX: Float,
         diffMul: Float
     ) {
-        if (p.team == Team.HOME && (p1CallPassRequestTimer > 0f || gameMode == GameMode.TRAINING) && p.aiDecisionTimer <= 0.1f) {
+        // Home teammate immediately honors P1's "Ask for Pass" call!
+        if (p.team == Team.HOME && p1CallPassRequestTimer > 0f && p.aiDecisionTimer <= 0.1f) {
             val p1 = players[0]
             val distToP1 = hypot(p1.x - p.x, p1.z - p.z)
             if (distToP1 in 2.2f..28f) {
@@ -709,8 +588,11 @@ class SocietyEngine(
         val distToGoal = hypot(enemyGoalX - p.x, -p.z)
         val nearestEnemyDist = nearestOpponentDistance(p)
 
+        // Decision tick: Shoot or Pass
         if (p.aiDecisionTimer <= 0f) {
             p.aiDecisionTimer = 0.35f
+
+            // Shoot if within range of goal!
             if (distToGoal < 14.5f && (enemyGoalX - p.x) * attackDir > 2.5f) {
                 val enemyGk = if (p.team == Team.HOME) players[7] else players[1]
                 val cornerZ = if (enemyGk.z >= 0f) -1.9f else 1.9f
@@ -729,10 +611,10 @@ class SocietyEngine(
                 ball.vy = 3.2f
                 if (p.team == Team.HOME) homeShots++ else awayShots++
                 sound.playShot()
-                sound.playCrowdOoh()
                 return
             }
 
+            // Pass under pressure or to an advanced open teammate (prioritizing P1 for Home!)
             if (nearestEnemyDist < 3.4f || (p.team == Team.HOME && isP1OpenForPass(p))) {
                 val targetMate = findBestAiPassTarget(p, attackDir)
                 if (targetMate != null) {
@@ -748,9 +630,10 @@ class SocietyEngine(
             }
         }
 
+        // Otherwise dribble intelligently toward enemy goal while weaving slightly around pressure
         var steerZ = (-p.z * 0.15f)
         for (opp in players) {
-            if (!opp.active || opp.team == p.team) continue
+            if (opp.team == p.team) continue
             val dx = opp.x - p.x
             val dz = opp.z - p.z
             val d = hypot(dx, dz)
@@ -758,7 +641,8 @@ class SocietyEngine(
                 steerZ += if (dz >= 0f) -2.8f else 2.8f
             }
         }
-        movePlayerToward(p, enemyGoalX, (p.z + steerZ).coerceIn(-12.5f, 12.5f), if (p.team == Team.AWAY) 6.3f * diffMul else 6.6f, dt)
+        val dribbleSpeed = (if (p.team == Team.AWAY) 6.3f * diffMul else 6.6f)
+        movePlayerToward(p, enemyGoalX, (p.z + steerZ).coerceIn(-12.5f, 12.5f), dribbleSpeed, dt)
     }
 
     private fun updateGoalkeeperAi(gk: PlayerState, dt: Float) {
@@ -766,11 +650,10 @@ class SocietyEngine(
         val goalLineX = if (isHome) -PitchSpec.HALF_LENGTH + 1.25f else PitchSpec.HALF_LENGTH - 1.25f
         val attackDir = if (isHome) 1f else -1f
 
+        // If GK holds the ball, quickly distribute to a teammate (or P1 if asking!)
         if (ball.ownerId == gk.id) {
             if (gk.aiDecisionTimer <= 0f) {
-                val target = if (gameMode == GameMode.TRAINING) {
-                    players[0]
-                } else if (isHome && p1CallPassRequestTimer > 0f) {
+                val target = if (isHome && p1CallPassRequestTimer > 0f) {
                     p1CallPassRequestTimer = 0f
                     players[0]
                 } else {
@@ -782,19 +665,24 @@ class SocietyEngine(
             return
         }
 
+        // Track incoming shot & dive if fast shot approaches goal mouth
         val ballHeadingTowardGoal = (isHome && ball.vx < -6f && ball.x < -6f) || (!isHome && ball.vx > 6f && ball.x > 6f)
         if (ballHeadingTowardGoal && ball.ownerId < 0) {
-            val timeToLine = abs((goalLineX - ball.x) / (if (abs(ball.vx) < 0.1f) 0.1f else ball.vx))
+            val timeToLine = abs((goalLineX - ball.x) / ball.vx.coerceAtLeast(0.01f).let {
+                if (abs(ball.vx) < 0.1f) 0.1f else ball.vx
+            })
             val predictedZ = (ball.z + ball.vz * timeToLine).coerceIn(-PitchSpec.GOAL_HALF_WIDTH, PitchSpec.GOAL_HALF_WIDTH)
-            val reactSpeed = (6.4f + 2.8f * difficulty.aiReaction) * (if (gameMode == GameMode.TRAINING) 0.85f else 1f)
+            val reactSpeed = (6.4f + 2.8f * difficulty.aiReaction)
             movePlayerToward(gk, goalLineX, predictedZ, reactSpeed, dt)
 
+            // Trigger dive save when shot is close
             val distToBall = hypot(ball.x - gk.x, ball.z - gk.z)
             if (distToBall < 3.6f && gk.diveAnim <= 0.05f && abs(ball.z - gk.z) > 0.7f) {
                 gk.diveAnim = 1.0f
                 gk.diveDir = if (ball.z > gk.z) 1f else -1f
             }
-            val saveReach = 1.12f + (if (gk.diveAnim > 0.2f) 0.62f else 0f)
+            // Catch or parry!
+            val saveReach = 1.15f + (if (gk.diveAnim > 0.2f) 0.65f else 0f)
             if (distToBall < saveReach && ball.y < PitchSpec.GOAL_HEIGHT) {
                 ball.ownerId = gk.id
                 ball.vx = 0f; ball.vy = 0f; ball.vz = 0f
@@ -823,7 +711,7 @@ class SocietyEngine(
         var best: PlayerState? = null
         var bestScore = -999f
         for (mate in players) {
-            if (!mate.active || mate.team != passer.team || mate.id == passer.id || mate.role == PlayerRole.GK) continue
+            if (mate.team != passer.team || mate.id == passer.id || mate.role == PlayerRole.GK) continue
             val dx = mate.x - passer.x
             val dz = mate.z - passer.z
             val dist = hypot(dx, dz)
@@ -844,7 +732,7 @@ class SocietyEngine(
         var bestId = -1
         var bestDist = Float.MAX_VALUE
         for (p in players) {
-            if (!p.active || p.team != team || p.isUserControlled || p.role == PlayerRole.GK) continue
+            if (p.team != team || p.isUserControlled || p.role == PlayerRole.GK) continue
             val d = hypot(p.x - ball.x, p.z - ball.z)
             if (d < bestDist) {
                 bestDist = d
@@ -857,7 +745,7 @@ class SocietyEngine(
     private fun nearestOpponentDistance(player: PlayerState): Float {
         var minDist = 99f
         for (other in players) {
-            if (!other.active || other.team == player.team) continue
+            if (other.team == player.team) continue
             val d = hypot(other.x - player.x, other.z - player.z)
             if (d < minDist) minDist = d
         }
@@ -875,7 +763,8 @@ class SocietyEngine(
             desiredVx = (dx / dist) * scale
             desiredVz = (dz / dist) * scale
         } else {
-            desiredVx = 0f; desiredVz = 0f
+            desiredVx = 0f
+            desiredVz = 0f
         }
         val blend = (dt * 8.5f).coerceAtMost(1f)
         p.vx += (desiredVx - p.vx) * blend
@@ -897,18 +786,19 @@ class SocietyEngine(
         val minDist = PitchSpec.PLAYER_RADIUS * 1.85f
         for (i in players.indices) {
             val a = players[i]
-            if (!a.active) continue
             for (j in i + 1 until players.size) {
                 val b = players[j]
-                if (!b.active) continue
                 val dx = b.x - a.x
                 val dz = b.z - a.z
                 val d = hypot(dx, dz)
                 if (d > 0.001f && d < minDist) {
                     val push = (minDist - d) * 0.5f
-                    val nx = dx / d; val nz = dz / d
-                    a.x -= nx * push; a.z -= nz * push
-                    b.x += nx * push; b.z += nz * push
+                    val nx = dx / d
+                    val nz = dz / d
+                    a.x -= nx * push
+                    a.z -= nz * push
+                    b.x += nx * push
+                    b.z += nz * push
                 }
             }
         }
@@ -922,7 +812,8 @@ class SocietyEngine(
             val leadDist = 0.72f + owner.speedNorm * 0.18f
             val targetX = owner.x + sin(owner.facing) * leadDist
             val targetZ = owner.z + cos(owner.facing) * leadDist
-            val prevX = ball.x; val prevZ = ball.z
+            val prevX = ball.x
+            val prevZ = ball.z
             ball.x += (targetX - ball.x) * (dt * 22f).coerceAtMost(1f)
             ball.z += (targetZ - ball.z) * (dt * 22f).coerceAtMost(1f)
             ball.y = PitchSpec.BALL_RADIUS
@@ -933,23 +824,32 @@ class SocietyEngine(
             return
         }
 
+        // Free 3D ball integration with gravity & grass drag
         ball.vy -= 19.5f * dt
         ball.x += ball.vx * dt
         ball.y += ball.vy * dt
         ball.z += ball.vz * dt
 
+        // Ground bounce & lush turf friction
         if (ball.y <= PitchSpec.BALL_RADIUS) {
             ball.y = PitchSpec.BALL_RADIUS
-            ball.vy = if (ball.vy < -1.2f) -ball.vy * 0.56f else 0f
+            if (ball.vy < -1.2f) {
+                ball.vy = -ball.vy * 0.56f
+            } else {
+                ball.vy = 0f
+            }
             val friction = (1f - 1.55f * dt).coerceAtLeast(0.85f)
-            ball.vx *= friction; ball.vz *= friction
+            ball.vx *= friction
+            ball.vz *= friction
         } else {
             val airDrag = (1f - 0.24f * dt).coerceAtLeast(0.95f)
-            ball.vx *= airDrag; ball.vz *= airDrag
+            ball.vx *= airDrag
+            ball.vz *= airDrag
         }
 
         updateBallRoll(ball.vx, ball.vz, dt)
 
+        // Goal detection & Goalpost collisions
         val inGoalMouthZ = abs(ball.z) < (PitchSpec.GOAL_HALF_WIDTH - PitchSpec.BALL_RADIUS * 0.5f)
         val underCrossbar = ball.y < (PitchSpec.GOAL_HEIGHT - PitchSpec.BALL_RADIUS * 0.4f)
 
@@ -957,12 +857,13 @@ class SocietyEngine(
             if (ball.x > PitchSpec.HALF_LENGTH + 0.15f) {
                 onGoalScored(Team.HOME)
                 return
-            } else if (ball.x < -PitchSpec.HALF_LENGTH - 0.15f && gameMode != GameMode.TRAINING) {
+            } else if (ball.x < -PitchSpec.HALF_LENGTH - 0.15f) {
                 onGoalScored(Team.AWAY)
                 return
             }
         }
 
+        // Goalpost cylindrical ricochet
         if (abs(ball.x) > PitchSpec.HALF_LENGTH - 0.35f && abs(ball.x) < PitchSpec.HALF_LENGTH + 0.35f) {
             val nearPostZ = abs(abs(ball.z) - PitchSpec.GOAL_HALF_WIDTH) < 0.35f
             val nearBarY = abs(ball.y - PitchSpec.GOAL_HEIGHT) < 0.32f && abs(ball.z) <= PitchSpec.GOAL_HALF_WIDTH + 0.2f
@@ -970,10 +871,10 @@ class SocietyEngine(
                 ball.vx = -ball.vx * 0.72f
                 ball.vz += (if (ball.z > 0f) 1.5f else -1.5f)
                 sound.playPostClang()
-                sound.playCrowdOoh()
             }
         }
 
+        // Enclosed 7v7 Society Arena side & end walls (keeps ball briskly in play!)
         if (abs(ball.z) > PitchSpec.HALF_WIDTH - PitchSpec.BALL_RADIUS) {
             ball.z = if (ball.z > 0f) PitchSpec.HALF_WIDTH - PitchSpec.BALL_RADIUS else -PitchSpec.HALF_WIDTH + PitchSpec.BALL_RADIUS
             ball.vz = -ball.vz * 0.76f
@@ -986,11 +887,12 @@ class SocietyEngine(
             }
         }
 
+        // Loose ball pickup by closest player
         if (checkGoals && ball.pickupCooldown <= 0f && ball.y < 1.35f) {
             var picker: PlayerState? = null
             var bestDist = 1.08f
             for (p in players) {
-                if (!p.active || p.stunTimer > 0f) continue
+                if (p.stunTimer > 0f) continue
                 val d = hypot(p.x - ball.x, p.z - ball.z)
                 val reach = if (p.isUserControlled) 1.18f else if (p.role == PlayerRole.GK) 1.22f else 1.02f
                 if (d < reach && d < bestDist) {
@@ -1020,31 +922,42 @@ class SocietyEngine(
 
     private fun onGoalScored(scoringTeam: Team) {
         if (scoringTeam == Team.HOME) {
+            val scorerId = ball.lastTouchPlayerId
+            when {
+                scorerId == 0 -> {
+                    p1Goals++
+                    showFeedback("GOL DO SEU JOGADOR! +XP", 2.2f)
+                }
+                scorerId in 1..6 && assistCandidateId == scorerId && assistWindowTimer > 0f -> {
+                    p1Assists++
+                    showFeedback("ASSISTÊNCIA SUA! +XP", 2.2f)
+                }
+                else -> showFeedback("GOL DO TIME!", 1.8f)
+            }
+            assistCandidateId = -1
+            assistWindowTimer = 0f
             homeScore++
             rightNetRipple = 1.0f
-            lastScorerWasP1 = (ball.lastTouchPlayerId == 0)
-            if (lastScorerWasP1) p1Goals++
         } else {
             awayScore++
             leftNetRipple = 1.0f
-            lastScorerWasP1 = false
         }
         lastScoringTeam = scoringTeam
-        crowdExcitement = 1.0f
         phase = MatchPhase.GOAL_CELEBRATION
-        phaseTimer = if (gameMode == GameMode.TRAINING) 1.6f else 2.5f
+        phaseTimer = 2.5f
         ball.ownerId = -1
-        ball.vx *= 0.25f; ball.vz *= 0.25f
+        ball.vx *= 0.25f
+        ball.vz *= 0.25f
         sound.playWhistle()
         sound.playGoalRoar()
     }
 
-    fun buildHudState(p1ScreenX: Float, p1ScreenY: Float, p1FootScreenY: Float, p1Visible: Boolean): HudUiState {
+    fun buildHudState(p1ScreenX: Float, p1ScreenY: Float, p1FootScreenY: Float, p1Visible: Boolean, fps: Int = 0, frameMs: Float = 0f): HudUiState {
         val p1 = players[0]
         val totalPoss = (homePossessionTime + awayPossessionTime).coerceAtLeast(0.01f)
         val homePossPct = ((homePossessionTime / totalPoss) * 100f).toInt().coerceIn(5, 95)
 
-        val dots = players.filter { it.active }.map { p ->
+        val dots = players.map { p ->
             MinimapDot(
                 normX = ((p.x + PitchSpec.HALF_LENGTH) / (PitchSpec.HALF_LENGTH * 2f)).coerceIn(0.02f, 0.98f),
                 normZ = ((p.z + PitchSpec.HALF_WIDTH) / (PitchSpec.HALF_WIDTH * 2f)).coerceIn(0.04f, 0.96f),
@@ -1054,23 +967,17 @@ class SocietyEngine(
             )
         }
 
-        val liveTrainingXp = p1Goals * 35 + p1Passes * 6 + p1Dribbles * 10
-
         return HudUiState(
-            gameMode = gameMode,
-            awayClub = awayClub,
             homeScore = homeScore,
             awayScore = awayScore,
             remainingSeconds = matchTimeRemaining.toInt(),
             phase = phase,
             lastScoringTeam = lastScoringTeam,
-            lastScorerWasP1 = lastScorerWasP1,
             p1Stamina = p1.stamina,
             p1HasBall = (ball.ownerId == p1.id),
             homeHasBall = (ball.ownerId >= 0 && players[ball.ownerId].team == Team.HOME),
             shotCharge = shotCharge,
             p1CallPassActive = p1CallPassPulse > 0.05f,
-            crowdChantActive = crowdChantBannerTimer > 0.05f,
             p1ScreenX = p1ScreenX,
             p1ScreenY = p1ScreenY,
             p1FootScreenY = p1FootScreenY,
@@ -1084,11 +991,15 @@ class SocietyEngine(
             showRuleHint = showRuleHint,
             homeShots = homeShots,
             awayShots = awayShots,
-            p1Goals = p1Goals,
             p1Passes = p1Passes,
             p1Dribbles = p1Dribbles,
-            trainingXpEarned = liveTrainingXp,
-            homePossessionPct = homePossPct
+            homePossessionPct = homePossPct,
+            p1Goals = p1Goals,
+            p1Assists = p1Assists,
+            feedbackText = feedbackText,
+            fps = fps,
+            frameMs = frameMs,
+            showFps = showFps
         )
     }
 
@@ -1101,25 +1012,27 @@ class SocietyEngine(
 
     private fun createSquads(): List<PlayerState> {
         val list = ArrayList<PlayerState>(14)
+        // Diverse, charming chibi appearances matching the reference image's vibrant 7v7 cast
         val homeApps = listOf(
-            PlayerAppearance(0.92f, 0.74f, 0.59f, 0.10f, 0.09f, 0.10f, 1.08f, 10, 0.16f, 0.88f, 0.30f),
-            PlayerAppearance(0.93f, 0.76f, 0.62f, 0.45f, 0.30f, 0.16f, 1.05f, 1),
-            PlayerAppearance(0.45f, 0.28f, 0.19f, 0.08f, 0.08f, 0.09f, 0.96f, 3),
-            PlayerAppearance(0.90f, 0.72f, 0.56f, 0.48f, 0.32f, 0.18f, 1.04f, 4),
-            PlayerAppearance(0.84f, 0.64f, 0.48f, 0.24f, 0.16f, 0.11f, 1.02f, 7),
-            PlayerAppearance(0.91f, 0.73f, 0.58f, 0.16f, 0.13f, 0.11f, 1.06f, 8),
-            PlayerAppearance(0.76f, 0.54f, 0.38f, 0.12f, 0.10f, 0.09f, 1.04f, 11)
+            PlayerAppearance(0.92f, 0.74f, 0.59f, 0.10f, 0.09f, 0.10f, 1.08f, 10), // P1 (black spiky hair)
+            PlayerAppearance(0.93f, 0.76f, 0.62f, 0.45f, 0.30f, 0.16f, 1.05f, 1),  // GK Home
+            PlayerAppearance(0.45f, 0.28f, 0.19f, 0.08f, 0.08f, 0.09f, 0.96f, 3),  // DEF_L
+            PlayerAppearance(0.90f, 0.72f, 0.56f, 0.48f, 0.32f, 0.18f, 1.04f, 4),  // DEF_R
+            PlayerAppearance(0.84f, 0.64f, 0.48f, 0.24f, 0.16f, 0.11f, 1.02f, 7),  // MID_L
+            PlayerAppearance(0.91f, 0.73f, 0.58f, 0.16f, 0.13f, 0.11f, 1.06f, 8),  // MID_C
+            PlayerAppearance(0.76f, 0.54f, 0.38f, 0.12f, 0.10f, 0.09f, 1.04f, 11)  // MID_R
         )
         val awayApps = listOf(
-            PlayerAppearance(0.92f, 0.75f, 0.60f, 0.44f, 0.29f, 0.16f, 1.05f, 1),
-            PlayerAppearance(0.46f, 0.29f, 0.20f, 0.09f, 0.08f, 0.09f, 0.95f, 2),
-            PlayerAppearance(0.42f, 0.26f, 0.18f, 0.08f, 0.08f, 0.08f, 0.96f, 5),
-            PlayerAppearance(0.92f, 0.75f, 0.60f, 0.50f, 0.34f, 0.19f, 1.06f, 6),
-            PlayerAppearance(0.89f, 0.70f, 0.55f, 0.30f, 0.19f, 0.12f, 1.05f, 8),
-            PlayerAppearance(0.85f, 0.66f, 0.50f, 0.36f, 0.22f, 0.13f, 1.04f, 7),
-            PlayerAppearance(0.88f, 0.70f, 0.54f, 0.26f, 0.17f, 0.11f, 1.07f, 9)
+            PlayerAppearance(0.92f, 0.75f, 0.60f, 0.44f, 0.29f, 0.16f, 1.05f, 1),  // GK Away
+            PlayerAppearance(0.46f, 0.29f, 0.20f, 0.09f, 0.08f, 0.09f, 0.95f, 2),  // DEF_L
+            PlayerAppearance(0.42f, 0.26f, 0.18f, 0.08f, 0.08f, 0.08f, 0.96f, 5),  // DEF_R
+            PlayerAppearance(0.92f, 0.75f, 0.60f, 0.50f, 0.34f, 0.19f, 1.06f, 6),  // MID_L
+            PlayerAppearance(0.89f, 0.70f, 0.55f, 0.30f, 0.19f, 0.12f, 1.05f, 8),  // MID_C
+            PlayerAppearance(0.85f, 0.66f, 0.50f, 0.36f, 0.22f, 0.13f, 1.04f, 7),  // MID_R
+            PlayerAppearance(0.88f, 0.70f, 0.54f, 0.26f, 0.17f, 0.11f, 1.07f, 9)   // ATK Away
         )
 
+        // Home 7v7 Formation (id 0 is P1!)
         list.add(PlayerState(0, Team.HOME, PlayerRole.ATK, true, -2.6f, 5.2f, homeApps[0]))
         list.add(PlayerState(1, Team.HOME, PlayerRole.GK, false, -22.6f, 0.0f, homeApps[1]))
         list.add(PlayerState(2, Team.HOME, PlayerRole.DEF_L, false, -13.5f, -5.4f, homeApps[2]))
@@ -1128,6 +1041,7 @@ class SocietyEngine(
         list.add(PlayerState(5, Team.HOME, PlayerRole.MID_C, false, -5.8f, -0.4f, homeApps[5]))
         list.add(PlayerState(6, Team.HOME, PlayerRole.MID_R, false, 1.8f, -4.6f, homeApps[6]))
 
+        // Away 7v7 Formation
         list.add(PlayerState(7, Team.AWAY, PlayerRole.GK, false, 22.6f, 0.0f, awayApps[0]))
         list.add(PlayerState(8, Team.AWAY, PlayerRole.DEF_L, false, 13.5f, -5.4f, awayApps[1]))
         list.add(PlayerState(9, Team.AWAY, PlayerRole.DEF_R, false, 13.5f, 5.6f, awayApps[2]))
@@ -1135,6 +1049,17 @@ class SocietyEngine(
         list.add(PlayerState(11, Team.AWAY, PlayerRole.MID_C, false, 4.8f, 1.4f, awayApps[4]))
         list.add(PlayerState(12, Team.AWAY, PlayerRole.MID_R, false, 8.8f, 6.8f, awayApps[5]))
         list.add(PlayerState(13, Team.AWAY, PlayerRole.ATK, false, 1.6f, 4.4f, awayApps[6]))
+        val aiHairStyles = listOf(
+            HairStyle.SPIKY, HairStyle.CLASSIC, HairStyle.CURLY, HairStyle.CLASSIC,
+            HairStyle.SPIKY, HairStyle.CURLY, HairStyle.LONG,
+            HairStyle.CLASSIC, HairStyle.CURLY, HairStyle.SPIKY,
+            HairStyle.CLASSIC, HairStyle.MOHAWK, HairStyle.CURLY, HairStyle.SPIKY
+        )
+        for (player in list) {
+            if (!player.isUserControlled) {
+                player.appearance = player.appearance.copy(hairStyle = aiHairStyles[player.id])
+            }
+        }
         return list
     }
 }

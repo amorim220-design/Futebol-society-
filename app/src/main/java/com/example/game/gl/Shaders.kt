@@ -104,6 +104,10 @@ void main() {
         float vNeck = smoothstep(0.33, 0.43, vLocalPos.y + (0.14 - abs(vLocalPos.x)) * 0.65) * step(0.0, vLocalPos.z);
         float sideWhite = smoothstep(0.39, 0.46, abs(vLocalPos.x)) * (1.0 - smoothstep(0.25, 0.36, vLocalPos.y));
         albedo = mix(uBaseColor, uAccentColor, max(vNeck * 0.9, sideWhite * 0.7));
+    } else if (uPattern == 3) {
+        float stripe = step(0.5, fract((vLocalPos.x + 0.55) * 2.7));
+        float collar = smoothstep(0.34, 0.44, vLocalPos.y);
+        albedo = mix(uBaseColor, uAccentColor, max(stripe * 0.92, collar));
     } else if (uPattern == 4) {
         float nv = clamp(1.0 - max(dot(N, V), 0.0), 0.0001, 1.0);
         float fres = pow(nv, 1.6);
@@ -140,6 +144,51 @@ void main() {
     lit = mix(lit, vec3(0.06, 0.10, 0.17), fog);
 
     fragColor = vec4(lit, uAlpha);
+}
+"""
+
+    // =========================================================================
+    // 1b. TEXTURED GLB PLAYER (P1) — same lighting language as CHARACTER_FS,
+    // albedo comes from the model's embedded base-color texture.
+    // =========================================================================
+    const val TEXTURED_FS = """#version 300 es
+precision highp float;
+
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec3 vLocalPos;
+in vec2 vUv;
+
+uniform vec3 uCamPos;
+uniform sampler2D uTexture;
+
+out vec4 fragColor;
+
+void main() {
+    vec3 albedo = texture(uTexture, vUv).rgb;
+    vec3 N = normalize(vWorldNormal);
+    if (!gl_FrontFacing) N = -N;
+    vec3 V = normalize(uCamPos - vWorldPos);
+
+    vec3 L1 = normalize(vec3(-0.35, 0.88, 0.48));
+    vec3 L2 = normalize(vec3(0.55, 0.78, -0.32));
+    float wrapDiff1 = max((dot(N, L1) + 0.35) / 1.35, 0.0);
+    float diff2 = max((dot(N, L2) + 0.25) / 1.25, 0.0);
+    float spec = pow(max(dot(N, normalize(L1 + V)), 0.0001), 36.0) * 0.28;
+
+    vec3 ambient = mix(vec3(0.16, 0.27, 0.14), vec3(0.30, 0.36, 0.48), N.y * 0.5 + 0.5);
+    float rimBase = clamp(1.0 - max(dot(N, V), 0.0), 0.0001, 1.0);
+    float rim = pow(rimBase, 2.8) * 0.30;
+
+    vec3 lit = albedo * (ambient * 0.72 + vec3(1.0, 0.98, 0.93) * wrapDiff1 * 0.78 + vec3(0.82, 0.90, 1.0) * diff2 * 0.35)
+             + vec3(1.0, 0.99, 0.95) * spec
+             + vec3(0.85, 0.94, 1.0) * rim * (0.45 + 0.55 * max(N.y, 0.0));
+
+    float dist = length(uCamPos - vWorldPos);
+    float fog = smoothstep(42.0, 95.0, dist) * 0.45;
+    lit = mix(lit, vec3(0.06, 0.10, 0.17), fog);
+
+    fragColor = vec4(lit, 1.0);
 }
 """
 

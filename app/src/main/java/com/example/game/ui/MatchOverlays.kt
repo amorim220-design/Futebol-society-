@@ -40,14 +40,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.game.engine.AppearancePresets
 import com.example.game.engine.CameraMode
+import com.example.game.engine.CareerProgress
+import com.example.game.engine.MatchReward
 import com.example.game.engine.Difficulty
-import com.example.game.engine.GameMode
 import com.example.game.engine.HudUiState
 import com.example.game.engine.MatchPhase
-import com.example.game.engine.MatchRewardSummary
-import com.example.game.engine.PlayerProfile
 import com.example.game.engine.Team
 import com.example.ui.theme.BroadcastBlueBright
 import com.example.ui.theme.BroadcastBlueDark
@@ -58,22 +56,22 @@ import com.example.ui.theme.StaminaGold
 import com.example.ui.theme.TurfBright
 
 /**
- * Broadcast overlays for Kickoff, Goal celebration (featuring custom P1 name),
- * Pause & Settings modal, and Full-Time / Training summary with XP & Level-Up rewards.
+ * Broadcast overlays for Kickoff banner, Goal celebration sweep, Pause & Settings menu,
+ * and Full-Time match summary with real stats.
  */
 @Composable
 fun MatchOverlays(
     hud: HudUiState,
-    profile: PlayerProfile,
-    reward: MatchRewardSummary?,
+    reward: MatchReward? = null,
+    career: CareerProgress = CareerProgress(),
     onResume: () -> Unit,
     onRestart: () -> Unit,
-    onBackToMenu: () -> Unit,
-    onOpenCupBracket: () -> Unit,
+    onExitToMenu: () -> Unit = {},
     onDifficultyChange: (Difficulty) -> Unit,
     onCameraModeChange: (CameraMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Handle Android Back button to toggle/dismiss pause overlay cleanly
     BackHandler(enabled = hud.phase == MatchPhase.PAUSED) {
         onResume()
     }
@@ -81,7 +79,7 @@ fun MatchOverlays(
     Box(modifier = modifier.fillMaxSize()) {
         // 1. KICKOFF BANNER
         AnimatedVisibility(
-            visible = hud.phase == MatchPhase.KICKOFF && hud.gameMode != GameMode.TRAINING,
+            visible = hud.phase == MatchPhase.KICKOFF,
             enter = fadeIn() + scaleIn(initialScale = 0.9f),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
@@ -89,13 +87,17 @@ fun MatchOverlays(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xDD0B1C32), Color(0xEE18497A), Color(0xDD0B1C32))))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xDD0B1C32), Color(0xEE18497A), Color(0xDD0B1C32))
+                        )
+                    )
                     .border(1.5.dp, BroadcastCyanBorder, RoundedCornerShape(14.dp))
                     .padding(horizontal = 32.dp, vertical = 14.dp)
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = if (hud.gameMode == GameMode.CHAMPIONSHIP) stringResource(R.string.cup_subtitle) else stringResource(R.string.quick_match_subtitle),
+                        text = stringResource(R.string.cup_subtitle),
                         style = MaterialTheme.typography.labelSmall.copy(color = StaminaGold, letterSpacing = 1.6.sp)
                     )
                     Text(
@@ -106,7 +108,7 @@ fun MatchOverlays(
             }
         }
 
-        // 2. GOAL CELEBRATION SWEEP
+        // 2. GOAL CELEBRATION BROADCAST SWEEP
         AnimatedVisibility(
             visible = hud.phase == MatchPhase.GOAL_CELEBRATION,
             enter = fadeIn() + scaleIn(initialScale = 0.8f),
@@ -115,11 +117,6 @@ fun MatchOverlays(
         ) {
             val isHomeGoal = hud.lastScoringTeam == Team.HOME
             val accent = if (isHomeGoal) TurfBright else ScoreRed
-            val scorerLine = when {
-                hud.lastScorerWasP1 -> "${profile.name} #${profile.jerseyNumber}!"
-                isHomeGoal -> stringResource(R.string.team_home_name)
-                else -> hud.awayClub.name
-            }
             Box(
                 modifier = Modifier
                     .testTag("goal_celebration_banner")
@@ -139,24 +136,25 @@ fun MatchOverlays(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = stringResource(R.string.goal_banner),
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 52.sp, color = StaminaGold)
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 52.sp,
+                            color = StaminaGold
+                        )
                     )
                     Text(
-                        text = scorerLine,
+                        text = if (isHomeGoal) stringResource(R.string.team_home_name) else stringResource(R.string.team_away_name),
                         style = MaterialTheme.typography.titleLarge.copy(color = Color.White)
                     )
-                    if (hud.gameMode != GameMode.TRAINING) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "${hud.homeScore}  -  ${hud.awayScore}",
-                            style = MaterialTheme.typography.headlineMedium.copy(color = accent)
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "${hud.homeScore}  -  ${hud.awayScore}",
+                        style = MaterialTheme.typography.headlineMedium.copy(color = accent)
+                    )
                 }
             }
         }
 
-        // 3. PAUSE MODAL
+        // 3. PAUSE & MATCH SETTINGS MODAL
         if (hud.phase == MatchPhase.PAUSED) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -170,7 +168,7 @@ fun MatchOverlays(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .testTag("pause_modal")
-                        .widthIn(max = 460.dp)
+                        .widthIn(max = 440.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(Brush.verticalGradient(listOf(BroadcastBlueMid, BroadcastBlueDark)))
@@ -182,204 +180,260 @@ fun MatchOverlays(
                         style = MaterialTheme.typography.headlineMedium.copy(color = Color.White)
                     )
 
+                    // Difficulty Selector
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(stringResource(R.string.difficulty_label), style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFB5DCFF), fontSize = 14.sp))
+                        Text(
+                            text = stringResource(R.string.difficulty_label),
+                            style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFB5DCFF), fontSize = 14.sp)
+                        )
                         Difficulty.entries.forEach { diff ->
                             FilterChip(
                                 selected = hud.difficulty == diff,
                                 onClick = { onDifficultyChange(diff) },
-                                label = { Text(stringResource(diff.labelRes), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
-                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = TurfBright, selectedLabelColor = Color(0xFF042208)),
+                                label = {
+                                    Text(
+                                        text = stringResource(diff.labelRes),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = TurfBright,
+                                    selectedLabelColor = Color(0xFF042208)
+                                ),
                                 modifier = Modifier.testTag("diff_${diff.name.lowercase()}")
                             )
                         }
                     }
 
+                    // Camera Mode Selector
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(stringResource(R.string.camera_label), style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFB5DCFF), fontSize = 14.sp))
+                        Text(
+                            text = stringResource(R.string.camera_label),
+                            style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFB5DCFF), fontSize = 14.sp)
+                        )
                         FilterChip(
                             selected = hud.cameraMode == CameraMode.BROADCAST,
                             onClick = { onCameraModeChange(CameraMode.BROADCAST) },
                             label = { Text(stringResource(R.string.cam_broadcast), style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BroadcastBlueBright, selectedLabelColor = Color.White),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BroadcastBlueBright,
+                                selectedLabelColor = Color.White
+                            ),
                             modifier = Modifier.testTag("cam_broadcast")
                         )
                         FilterChip(
                             selected = hud.cameraMode == CameraMode.DYNAMIC,
                             onClick = { onCameraModeChange(CameraMode.DYNAMIC) },
                             label = { Text(stringResource(R.string.cam_dynamic), style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BroadcastBlueBright, selectedLabelColor = Color.White),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BroadcastBlueBright,
+                                selectedLabelColor = Color.White
+                            ),
                             modifier = Modifier.testTag("cam_dynamic")
                         )
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         OutlinedButton(
-                            onClick = onBackToMenu,
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("pause_menu_button")
-                        ) {
-                            Text(stringResource(R.string.action_back_menu), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, color = Color.White))
-                        }
-                        OutlinedButton(
                             onClick = onRestart,
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("restart_match_button")
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("restart_match_button")
                         ) {
-                            Text(stringResource(R.string.action_restart), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, color = Color.White))
+                            Text(
+                                text = stringResource(R.string.action_restart),
+                                style = MaterialTheme.typography.labelLarge.copy(color = Color.White)
+                            )
                         }
                         Button(
                             onClick = onResume,
                             colors = ButtonDefaults.buttonColors(containerColor = TurfBright, contentColor = Color(0xFF042208)),
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("resume_match_button")
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("resume_match_button")
                         ) {
-                            Text(stringResource(R.string.action_resume), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.ExtraBold))
+                            Text(
+                                text = stringResource(R.string.action_resume),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
+                            )
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = onExitToMenu,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("pause_exit_menu_button")
+                    ) {
+                        Text(
+                            text = "VOLTAR AO MENU",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        )
                     }
                 }
             }
         }
 
-        // 4. FULL-TIME / TRAINING SUMMARY WITH XP & LEVEL-UP REWARDS
+        // 4. FULL-TIME MATCH SUMMARY MODAL
         if (hud.phase == MatchPhase.FULL_TIME) {
-            val isTraining = hud.gameMode == GameMode.TRAINING
-            val isCup = hud.gameMode == GameMode.CHAMPIONSHIP
-            val headerTitle = when {
-                isTraining -> stringResource(R.string.training_done_title)
-                reward?.wonCupTrophy == true -> stringResource(R.string.cup_champion_banner)
-                else -> stringResource(R.string.fulltime_title)
+            val resultRes = when {
+                hud.homeScore > hud.awayScore -> R.string.result_victory
+                hud.homeScore < hud.awayScore -> R.string.result_defeat
+                else -> R.string.result_draw
             }
-            val resultText = when {
-                isTraining -> "Ótimo treino, ${profile.name}!"
-                hud.homeScore > hud.awayScore -> stringResource(R.string.result_victory)
-                hud.homeScore < hud.awayScore -> stringResource(R.string.result_defeat)
-                else -> stringResource(R.string.result_draw)
-            }
-            val homeKit = AppearancePresets.homeKits[profile.homeKitIdx]
-
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xC2060D17))
+                    .background(Color(0xB8060D17))
                     .padding(16.dp)
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .testTag("fulltime_modal")
-                        .widthIn(max = 490.dp)
+                        .widthIn(max = 460.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(Brush.verticalGradient(listOf(BroadcastBlueMid, BroadcastBlueDark)))
                         .border(1.8.dp, StaminaGold, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 22.dp, vertical = 14.dp)
+                        .padding(horizontal = 24.dp, vertical = 16.dp)
                 ) {
-                    Text(headerTitle, style = MaterialTheme.typography.labelLarge.copy(color = StaminaGold, letterSpacing = 1.6.sp))
-                    Text(resultText, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp, color = Color.White))
+                    Text(
+                        text = stringResource(R.string.fulltime_title),
+                        style = MaterialTheme.typography.labelLarge.copy(color = StaminaGold, letterSpacing = 1.6.sp)
+                    )
+                    Text(
+                        text = stringResource(resultRes),
+                        style = MaterialTheme.typography.headlineMedium.copy(color = Color.White)
+                    )
 
-                    if (!isTraining) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                            ClubShieldBadge(
-                                primary = Color(homeKit.primaryR, homeKit.primaryG, homeKit.primaryB),
-                                accent = Color(homeKit.accentR, homeKit.accentG, homeKit.accentB),
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text("${hud.homeScore}  -  ${hud.awayScore}", style = MaterialTheme.typography.displayLarge.copy(fontSize = 36.sp, color = Color.White))
-                            Spacer(modifier = Modifier.width(12.dp))
-                            ClubShieldBadge(
-                                primary = Color(hud.awayClub.jerseyR, hud.awayClub.jerseyG, hud.awayClub.jerseyB),
-                                accent = Color(hud.awayClub.accentR, hud.awayClub.accentG, hud.awayClub.accentB),
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
+                    // Final Score Header with Crests
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        OriginalTeamCrest(isHome = true, modifier = Modifier.size(34.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "${hud.homeScore}  -  ${hud.awayScore}",
+                            style = MaterialTheme.typography.displayLarge.copy(fontSize = 40.sp, color = Color.White)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        OriginalTeamCrest(isHome = false, modifier = Modifier.size(34.dp))
                     }
 
-                    // XP & Level-Up Reward Strip
-                    if (reward != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0x99103D22))
-                                .border(1.dp, TurfBright, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "+${reward.xpGained} XP",
-                                style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, color = TurfBright)
-                            )
-                            if (reward.levelsGained > 0) {
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = "${stringResource(R.string.level_up_banner)} (+${reward.pointsGained} PONTOS)",
-                                    style = MaterialTheme.typography.labelLarge.copy(color = StaminaGold)
-                                )
-                            } else {
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = "NÍVEL ${profile.level}  •  XP ${profile.xp}/${profile.xpForNextLevel}",
-                                    style = MaterialTheme.typography.labelSmall.copy(color = Color.White)
-                                )
-                            }
-                        }
-                    }
-
-                    // Match Stats Strip
+                    // Match stats bar
                     Row(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0x77091424))
-                            .padding(vertical = 7.dp, horizontal = 12.dp)
+                            .padding(vertical = 8.dp, horizontal = 12.dp)
                     ) {
-                        StatChip(stringResource(R.string.stat_p1_goals), "${hud.p1Goals}")
+                        StatChip(stringResource(R.string.stat_shots), "${hud.homeShots} - ${hud.awayShots}")
+                        StatChip(stringResource(R.string.stat_possession), "${hud.homePossessionPct}%")
                         StatChip(stringResource(R.string.stat_passes), "${hud.p1Passes}")
                         StatChip(stringResource(R.string.stat_dribbles), "${hud.p1Dribbles}")
-                        if (!isTraining) {
-                            StatChip(stringResource(R.string.stat_possession), "${hud.homePossessionPct}%")
+                    }
+
+                    if (reward != null) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xCC0D2B18))
+                                .border(1.2.dp, TurfBright.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("career_reward_card")
+                        ) {
+                            Text(
+                                text = "+${reward.xpEarned} XP DE CARREIRA",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    color = StaminaGold,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            )
+                            Text(
+                                text = "Seu jogador: ${reward.p1Goals} gol(s) • ${reward.p1Assists} assistência(s)",
+                                style = MaterialTheme.typography.bodyMedium.copy(color = Color.White)
+                            )
+                            if (reward.leveledUp) {
+                                Text(
+                                    text = "SUBIU PARA O NÍVEL ${reward.levelAfter}! Atributos melhoraram.",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        color = TurfBright,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                )
+                            } else {
+                                Text(
+                                    text = "Nível ${career.level} • faltam ${career.xpForNextLevel - career.xpIntoLevel} XP para o próximo",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFFBFE3FF))
+                                )
+                            }
+                            reward.unlockedLabels.forEach { unlocked ->
+                                Text(
+                                    text = "Desbloqueado: $unlocked",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        color = StaminaGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                            }
                         }
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         OutlinedButton(
-                            onClick = onBackToMenu,
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("fulltime_menu_button")
+                            onClick = onExitToMenu,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("fulltime_exit_menu_button")
                         ) {
-                            Text(stringResource(R.string.action_back_menu), style = MaterialTheme.typography.labelLarge.copy(color = Color.White))
+                            Text(
+                                text = "MENU",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            )
                         }
-
-                        if (isCup) {
-                            Button(
-                                onClick = onOpenCupBracket,
-                                colors = ButtonDefaults.buttonColors(containerColor = StaminaGold, contentColor = Color(0xFF211300)),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("cup_continue_button")
-                            ) {
-                                Text(stringResource(R.string.action_next_round), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold))
-                            }
-                        } else {
-                            Button(
-                                onClick = onRestart,
-                                colors = ButtonDefaults.buttonColors(containerColor = TurfBright, contentColor = Color(0xFF042208)),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("play_again_button")
-                            ) {
-                                Text(stringResource(R.string.action_play_again), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold))
-                            }
+                        Button(
+                            onClick = onRestart,
+                            colors = ButtonDefaults.buttonColors(containerColor = TurfBright, contentColor = Color(0xFF042208)),
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .height(48.dp)
+                                .testTag("play_again_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_play_again),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
+                            )
                         }
                     }
                 }
@@ -391,7 +445,13 @@ fun MatchOverlays(
 @Composable
 private fun StatChip(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, color = Color.White))
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFB5DCFF)))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, color = Color.White)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFB5DCFF))
+        )
     }
 }
