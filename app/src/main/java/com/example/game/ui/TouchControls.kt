@@ -117,6 +117,7 @@ fun TouchControlsOverlay(
                 size = 74.dp,
                 accentColor = if (hud.p1HasBall) Color(0xFFFF7A2F) else Color(0xFFFF4D5A),
                 chargeProgress = hud.shotCharge,
+                isSweetSpot = hud.shotSweetSpot,
                 testTag = "btn_shoot",
                 onPressStart = onShootStart,
                 onPressEnd = onShootRelease,
@@ -169,7 +170,7 @@ private fun VirtualJoystickZone(
         modifier = modifier
             .testTag("virtual_joystick")
             .pointerInput(Unit) {
-                val maxRadius = 56.dp.toPx()
+                val maxRadius = 44.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     active = true
@@ -186,18 +187,34 @@ private fun VirtualJoystickZone(
                             onMove(0f, 0f)
                             break
                         }
-                        val delta = change.position - baseCenter
+                        var delta = change.position - baseCenter
                         val dist = hypot(delta.x, delta.y)
                         val clamped = if (dist > maxRadius) {
-                            Offset(delta.x / dist * maxRadius, delta.y / dist * maxRadius)
+                            // Dynamic floating anchor follows the thumb so reversing direction is instantaneous!
+                            val nx = delta.x / dist
+                            val ny = delta.y / dist
+                            val overshoot = dist - maxRadius
+                            baseCenter = Offset(
+                                baseCenter.x + nx * overshoot * 0.72f,
+                                baseCenter.y + ny * overshoot * 0.72f
+                            )
+                            delta = change.position - baseCenter
+                            val nd = hypot(delta.x, delta.y).coerceAtLeast(1f)
+                            if (nd > maxRadius) Offset(delta.x / nd * maxRadius, delta.y / nd * maxRadius) else delta
                         } else {
                             delta
                         }
                         knobOffset = clamped
-                        onMove(
-                            (clamped.x / maxRadius).coerceIn(-1f, 1f),
-                            (clamped.y / maxRadius).coerceIn(-1f, 1f)
-                        )
+                        val rawX = (clamped.x / maxRadius).coerceIn(-1f, 1f)
+                        val rawY = (clamped.y / maxRadius).coerceIn(-1f, 1f)
+                        val normMag = hypot(rawX, rawY)
+                        if (normMag < 0.05f) {
+                            onMove(0f, 0f)
+                        } else {
+                            // Smooth curved analog ramp for agile micro-dribbling and crisp top speed
+                            val curved = kotlin.math.sqrt(normMag.coerceAtMost(1f)) * 0.45f + normMag.coerceAtMost(1f) * 0.55f
+                            onMove((rawX / normMag) * curved, (rawY / normMag) * curved)
+                        }
                         change.consume()
                     }
                 }
@@ -247,11 +264,16 @@ private fun GlassActionButton(
     testTag: String,
     onPressStart: () -> Unit,
     onPressEnd: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSweetSpot: Boolean = false
 ) {
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
+        targetValue = when {
+            isSweetSpot -> 1.07f
+            pressed -> 0.90f
+            else -> 1f
+        },
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 550f),
         label = "btnScale"
     )
@@ -290,14 +312,28 @@ private fun GlassActionButton(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val r = this.size.minDimension * 0.48f
             val center = Offset(this.size.width * 0.5f, this.size.height * 0.5f)
+            val activeAccent = if (isSweetSpot) Color(0xFFFFEA00) else accentColor
+
+            // Sweet-spot outer fiery bloom halo
+            if (isSweetSpot) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x99FFEA00), Color(0x55FF3D00), Color.Transparent),
+                        center = center,
+                        radius = r * 1.28f
+                    ),
+                    radius = r * 1.28f,
+                    center = center
+                )
+            }
 
             // Frosted translucent glass fill
             drawCircle(
                 brush = Brush.verticalGradient(
-                    colors = if (pressed) {
-                        listOf(accentColor.copy(alpha = 0.65f), accentColor.copy(alpha = 0.35f))
-                    } else {
-                        listOf(Color(0x55FFFFFF), Color(0x45122018))
+                    colors = when {
+                        isSweetSpot -> listOf(Color(0xBBFFD600), Color(0x99FF3D00))
+                        pressed -> listOf(activeAccent.copy(alpha = 0.65f), activeAccent.copy(alpha = 0.35f))
+                        else -> listOf(Color(0x55FFFFFF), Color(0x45122018))
                     }
                 ),
                 radius = r,
@@ -306,15 +342,15 @@ private fun GlassActionButton(
 
             // Outer metallic glass rim
             drawCircle(
-                color = if (pressed) accentColor else Color(0xCCFFFFFF),
+                color = if (pressed || isSweetSpot) activeAccent else Color(0xCCFFFFFF),
                 radius = r,
                 center = center,
-                style = Stroke(width = 2.2.dp.toPx())
+                style = Stroke(width = if (isSweetSpot) 3.2.dp.toPx() else 2.2.dp.toPx())
             )
 
             // Inner soft highlight ring
             drawCircle(
-                color = accentColor.copy(alpha = if (pressed) 0.9f else 0.38f),
+                color = activeAccent.copy(alpha = if (pressed || isSweetSpot) 0.95f else 0.38f),
                 radius = r - 3.dp.toPx(),
                 center = center,
                 style = Stroke(width = 1.2.dp.toPx())
@@ -324,15 +360,17 @@ private fun GlassActionButton(
             if (chargeProgress > 0.02f) {
                 val arcPad = 3.dp.toPx()
                 drawArc(
-                    brush = Brush.sweepGradient(
-                        listOf(TurfBright, StaminaGold, Color(0xFFFF3D00), TurfBright)
-                    ),
+                    brush = if (isSweetSpot) {
+                        Brush.sweepGradient(listOf(Color(0xFFFFEA00), Color(0xFFFF3D00), Color(0xFFFFFFFF), Color(0xFFFFEA00)))
+                    } else {
+                        Brush.sweepGradient(listOf(TurfBright, StaminaGold, Color(0xFFFF3D00), TurfBright))
+                    },
                     startAngle = -90f,
                     sweepAngle = 360f * chargeProgress.coerceIn(0f, 1f),
                     useCenter = false,
                     topLeft = Offset(arcPad, arcPad),
                     size = Size(this.size.width - arcPad * 2, this.size.height - arcPad * 2),
-                    style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = if (isSweetSpot) 5.5.dp.toPx() else 4.5.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
         }
@@ -344,7 +382,7 @@ private fun GlassActionButton(
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = if (size >= 70.dp) 18.sp else 14.sp,
                 letterSpacing = 0.8.sp,
-                color = Color.White
+                color = if (isSweetSpot) Color(0xFF211000) else Color.White
             )
         )
     }

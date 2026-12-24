@@ -1,6 +1,8 @@
 <resources>
     <string name="app_name">Society 7v7</string>
     <string name="cup_subtitle">7v7 SOCIETY CUP</string>
+    <string name="training_subtitle">ARENA DE TREINO</string>
+    <string name="quick_match_subtitle">COLETIVO 7v7</string>
     <string name="team_home_code">ATL</string>
     <string name="team_home_name">Atlético Society</string>
     <string name="team_away_code">RUB</string>
@@ -23,27 +25,79 @@
     <string name="cd_camera_toggle">Alternar câmera</string>
     <string name="cd_help_toggle">Alternar dicas</string>
     <string name="cd_minimap">Radar tático do campo 7v7</string>
-    <string name="cd_player_avatar">Retrato do Jogador 1</string>
+    <string name="cd_player_avatar">Retrato do jogador</string>
+    <string name="cd_back">Voltar ao menu</string>
     <string name="goal_banner">GOOOOL!</string>
     <string name="kickoff_banner">APITO INICIAL</string>
     <string name="fulltime_title">FIM DE JOGO</string>
+    <string name="training_done_title">TREINO CONCLUÍDO</string>
     <string name="pause_title">PARTIDA PAUSADA</string>
     <string name="action_resume">CONTINUAR</string>
-    <string name="action_restart">REINICIAR PARTIDA</string>
+    <string name="action_restart">REINICIAR</string>
+    <string name="action_back_menu">MENU PRINCIPAL</string>
+    <string name="action_finish_training">ENCERRAR TREINO</string>
     <string name="action_play_again">JOGAR NOVAMENTE</string>
+    <string name="action_next_round">PRÓXIMA FASE</string>
     <string name="difficulty_label">DIFICULDADE</string>
     <string name="diff_casual">AMADOR</string>
     <string name="diff_pro">CRAQUE</string>
     <string name="diff_legend">LENDA</string>
     <string name="camera_label">CÂMERA</string>
-    <string name="cam_broadcast">TV BROADCAST</string>
+    <string name="cam_broadcast">FIXA AMPLA</string>
     <string name="cam_dynamic">DINÂMICA PRO</string>
     <string name="stat_shots">Finalizações</string>
     <string name="stat_passes">Passes P1</string>
     <string name="stat_dribbles">Dribles P1</string>
     <string name="stat_possession">Posse de Bola</string>
-    <string name="result_victory">VITÓRIA DO ATLÉTICO SOCIETY!</string>
-    <string name="result_defeat">VITÓRIA DO RUBRO FC</string>
+    <string name="stat_p1_goals">Gols P1</string>
+    <string name="result_victory">VITÓRIA DO SEU TIME!</string>
+    <string name="result_defeat">DERROTA NA ARENA</string>
     <string name="result_draw">EMPATE NA ARENA!</string>
-    <string name="call_pass_toast">P1 PEDIU A BOLA!</string>
+    <string name="call_pass_toast">PEDIU A BOLA!</string>
+
+    <!-- Main Menu & Modes -->
+    <string name="menu_tagline">ARENA NOTURNA 3D • MODO CARREIRA P1</string>
+    <string name="mode_training_title">TREINAR</string>
+    <string name="mode_training_desc">Aprimore chutes, dribles e ganhe XP livremente</string>
+    <string name="mode_quick_title">JOGAR COLETIVO</string>
+    <string name="mode_quick_desc">Partida rápida 7v7 contra o rival escolhido</string>
+    <string name="mode_cup_title">JOGAR CAMPEONATO</string>
+    <string name="mode_cup_desc">Copa Society 7v7 mata-mata até o troféu</string>
+    <string name="btn_customize">APARÊNCIA &amp; NOME</string>
+    <string name="btn_evolution">EVOLUÇÃO</string>
+    <string name="btn_start_match">ENTRAR EM CAMPO</string>
+    <string name="btn_new_cup">NOVO CAMPEONATO</string>
+    <string name="btn_save">SALVAR</string>
+    <string name="choose_opponent">ESCOLHA O ADVERSÁRIO</string>
+
+    <!-- Customizer -->
+    <string name="customizer_title">MEU JOGADOR</string>
+    <string name="label_player_name">Nome do Jogador</string>
+    <string name="label_jersey_number">Camisa</string>
+    <string name="label_position">Posição</string>
+    <string name="label_skin_tone">Tom de Pele</string>
+    <string name="label_hair_color">Cor do Cabelo</string>
+    <string name="label_hair_style">Estilo do Cabelo</string>
+    <string name="label_boot_color">Cor da Chuteira</string>
+    <string name="label_home_kit">Uniforme do Time</string>
+    <string name="hint_drag_rotate_360">↔ Arraste para girar 360°</string>
+
+    <!-- Evolution -->
+    <string name="evolution_title">EVOLUÇÃO DO CRAQUE</string>
+    <string name="label_points_available">PONTOS DISPONÍVEIS</string>
+    <string name="attr_pace">VELOCIDADE</string>
+    <string name="attr_shooting">CHUTE</string>
+    <string name="attr_dribbling">DRIBLE</string>
+    <string name="attr_passing">PASSE</string>
+    <string name="attr_stamina">FÔLEGO</string>
+    <string name="level_up_banner">SUBIU DE NÍVEL!</string>
+
+    <!-- Championship -->
+    <string name="cup_title">COPA SOCIETY 7v7</string>
+    <string name="stage_qf">QUARTAS DE FINAL</string>
+    <string name="stage_sf">SEMIFINAL</string>
+    <string name="stage_final">GRANDE FINAL</string>
+    <string name="cup_champion_banner">CAMPEÃO DA COPA SOCIETY!</string>
+    <string name="cup_eliminated_banner">ELIMINADO DO CAMPEONATO</string>
+    <string name="crowd_chant_banner">TORCIDA EM CHAMAS!</string>
 </resources>

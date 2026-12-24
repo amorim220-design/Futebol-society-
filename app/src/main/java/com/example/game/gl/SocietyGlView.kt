@@ -7,11 +7,8 @@ import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.TextureView
-import kotlin.math.roundToInt
 
 /**
  * TextureView-backed OpenGL ES 3.0 rendering surface using EGL14.
@@ -21,15 +18,10 @@ import kotlin.math.roundToInt
  */
 class SocietyGlView(
     context: Context,
-    private val renderer: SocietyRenderer,
-    private val qualityScale: Float = 0.85f
+    private val renderer: SocietyRenderer
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private var renderThread: GlRenderThread? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var viewWidth = 1
-    private var viewHeight = 1
-    @Volatile private var currentScale = qualityScale.coerceIn(0.55f, 1f)
 
     init {
         isOpaque = true
@@ -38,48 +30,11 @@ class SocietyGlView(
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         stopThread()
-        viewWidth = width.coerceAtLeast(1)
-        viewHeight = height.coerceAtLeast(1)
-        currentScale = qualityScale.coerceIn(0.55f, 1f)
-        val bufferWidth = (viewWidth * currentScale).roundToInt().coerceAtLeast(1)
-        val bufferHeight = (viewHeight * currentScale).roundToInt().coerceAtLeast(1)
-        surface.setDefaultBufferSize(bufferWidth, bufferHeight)
-        renderThread = GlRenderThread(
-            surfaceTexture = surface,
-            initialWidth = bufferWidth,
-            initialHeight = bufferHeight,
-            renderer = renderer,
-            onFrameTime = ::onFrameTime
-        ).also { it.start() }
+        renderThread = GlRenderThread(surface, width, height, renderer).also { it.start() }
     }
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-        viewWidth = width.coerceAtLeast(1)
-        viewHeight = height.coerceAtLeast(1)
-        applyBufferSize()
-    }
-
-    private fun applyBufferSize() {
-        val bufferWidth = (viewWidth * currentScale).roundToInt().coerceAtLeast(1)
-        val bufferHeight = (viewHeight * currentScale).roundToInt().coerceAtLeast(1)
-        surfaceTexture?.setDefaultBufferSize(bufferWidth, bufferHeight)
-        renderThread?.requestResize(bufferWidth, bufferHeight)
-    }
-
-    /**
-     * Resolução adaptativa: se o quadro ficar pesado, reduz a resolução interna;
-     * quando aliviar, volta até o teto da qualidade escolhida. Sem prometer FPS:
-     * quem confirma é o medidor na tela, no aparelho do jogador.
-     */
-    private fun onFrameTime(frameMs: Float) {
-        val nextScale = when {
-            frameMs > 24f && currentScale > 0.55f -> (currentScale - 0.10f).coerceAtLeast(0.55f)
-            frameMs < 13.5f && currentScale < qualityScale -> (currentScale + 0.05f).coerceAtMost(qualityScale)
-            else -> return
-        }
-        if (nextScale == currentScale) return
-        currentScale = nextScale
-        mainHandler.post { applyBufferSize() }
+        renderThread?.requestResize(width, height)
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -106,12 +61,8 @@ class SocietyGlView(
         private val surfaceTexture: SurfaceTexture,
         initialWidth: Int,
         initialHeight: Int,
-        private val renderer: SocietyRenderer,
-        private val onFrameTime: (Float) -> Unit = {}
+        private val renderer: SocietyRenderer
     ) : Thread("SocietyGlRenderThread") {
-
-        private var frameTimeEmaMs = 16.7f
-        private var framesSinceAdaptCheck = 0
 
         private val lock = Object()
         @Volatile private var shouldExit = false
@@ -188,21 +139,16 @@ class SocietyGlView(
                     renderer.onDrawFrame()
                     EGL14.eglSwapBuffers(eglDisplay, eglSurface)
 
-                    val elapsedMs = (System.nanoTime() - frameStart) / 1_000_000L
-                    frameTimeEmaMs += (elapsedMs.toFloat() - frameTimeEmaMs) * 0.05f
-                    framesSinceAdaptCheck++
-                    if (framesSinceAdaptCheck >= 90) {
-                        framesSinceAdaptCheck = 0
-                        onFrameTime(frameTimeEmaMs)
-                    }
-
-                    // Smooth ~60fps pacing so CPU/emulator stays responsive
-                    val sleepMs = 15L - elapsedMs
-                    if (sleepMs > 0L) {
-                        try {
-                            sleep(sleepMs)
-                        } catch (_: InterruptedException) {
-                            break
+                    // Only pace in software if eglSwapBuffers didn't already block on hardware VSync
+                    val elapsedNs = System.nanoTime() - frameStart
+                    if (elapsedNs < 5_000_000L) {
+                        val sleepMs = (16_000_000L - elapsedNs) / 1_000_000L
+                        if (sleepMs > 0L) {
+                            try {
+                                sleep(sleepMs)
+                            } catch (_: InterruptedException) {
+                                break
+                            }
                         }
                     }
                 }

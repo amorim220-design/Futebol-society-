@@ -3,7 +3,6 @@ package com.example.game.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,21 +13,22 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
@@ -54,15 +54,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.game.engine.AppearanceCatalog
-import com.example.game.engine.CustomPlayerAppearance
-import com.example.game.engine.HairStyle
+import com.example.game.engine.AppearancePresets
+import com.example.game.engine.ClubInfo
+import com.example.game.engine.GameMode
 import com.example.game.engine.HudUiState
+import com.example.game.engine.PlayerProfile
+import com.example.game.engine.ShotType
 import com.example.game.engine.Team
+import com.example.game.engine.TrainingDrill
 import com.example.ui.theme.BroadcastBlueBright
 import com.example.ui.theme.BroadcastBlueDark
 import com.example.ui.theme.BroadcastBlueMid
@@ -78,21 +82,20 @@ import com.example.ui.theme.UiBodyFontFamily
 import kotlin.math.roundToInt
 
 /**
- * Broadcast TV HUD overlay faithfully styled after the 7v7 Society Cup reference:
- * - Top-Left: Scoreboard with original crests, match clock, cup ribbon, and utility buttons
- * - Top-Right: Player 1 stamina card with stylized cartoon avatar + single-player rule callout
- * - On-Field: Projected crisp P1 / PLAYER 1 labels anchored to Player 1's 3D screen position
- * - Bottom-Left: Tactical 2D radar minimap showing all 14 players + ball
+ * Broadcast TV HUD overlay:
+ * - Top-Left: Scoreboard (or Training XP bar + Finish Training button) + utility buttons
+ * - Top-Right: Custom Player 1 card (custom Name, Position, OVR, Stamina, dynamic custom Chibi Avatar) + rules callout
+ * - On-Field: Projected P1 & custom Name labels anchored to Player 1's 3D position + console Shot Power Gauge
+ * - Bottom-Left: Tactical 2D pitch radar minimap
  */
 @Composable
 fun BroadcastHudOverlay(
     hud: HudUiState,
-    appearance: CustomPlayerAppearance = CustomPlayerAppearance(),
-    playerLevel: Int = 1,
-    overall: Int = 57,
+    profile: PlayerProfile,
     onPauseClick: () -> Unit,
     onCameraClick: () -> Unit,
     onSoundClick: () -> Unit,
+    onFinishTraining: () -> Unit,
     onDismissHint: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -100,26 +103,40 @@ fun BroadcastHudOverlay(
         val fullW = constraints.maxWidth.toFloat()
         val fullH = constraints.maxHeight.toFloat()
 
-        // Projected crisp P1 floating labels over the 3D field
         if (hud.p1Visible) {
             val px = (hud.p1ScreenX * fullW).roundToInt()
             val headPy = (hud.p1ScreenY * fullH).roundToInt()
             val footPy = (hud.p1FootScreenY * fullH).roundToInt()
 
-            Text(
-                text = "P1",
-                style = TextStyle(
-                    fontFamily = BroadcastFontFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 18.sp,
-                    color = TurfBright,
-                    shadow = Shadow(color = Color.Black, offset = Offset(1.5f, 1.5f), blurRadius = 4f)
-                ),
-                modifier = Modifier.offset { IntOffset(px - 22, (headPy - 44).coerceAtLeast(8)) }
-            )
+            if (hud.shotCharge > 0.04f) {
+                ShotPowerGaugeBar(
+                    charge = hud.shotCharge,
+                    sweetSpot = hud.shotSweetSpot,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (px - 86).coerceIn(12, (fullW - 184f).toInt().coerceAtLeast(12)),
+                                (headPy - 68).coerceAtLeast(12)
+                            )
+                        }
+                        .testTag("shot_power_gauge")
+                )
+            } else {
+                Text(
+                    text = "P1",
+                    style = TextStyle(
+                        fontFamily = BroadcastFontFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp,
+                        color = TurfBright,
+                        shadow = Shadow(color = Color.Black, offset = Offset(1.5f, 1.5f), blurRadius = 4f)
+                    ),
+                    modifier = Modifier.offset { IntOffset(px - 22, (headPy - 44).coerceAtLeast(8)) }
+                )
+            }
 
             Text(
-                text = "SEU JOGADOR • Nº ${appearance.number} • Nv $playerLevel • GER $overall",
+                text = profile.name,
                 style = TextStyle(
                     fontFamily = BroadcastFontFamily,
                     fontWeight = FontWeight.Bold,
@@ -128,18 +145,33 @@ fun BroadcastHudOverlay(
                     color = Color(0xFF9EFF8C),
                     shadow = Shadow(color = Color.Black, offset = Offset(1f, 1f), blurRadius = 4f)
                 ),
-                modifier = Modifier.offset { IntOffset(px - 52, (footPy + 2).coerceAtMost(fullH.toInt() - 24)) }
+                modifier = Modifier.offset { IntOffset((px - 56).coerceAtLeast(8), (footPy + 2).coerceAtMost(fullH.toInt() - 24)) }
             )
         }
 
-        // Safe-inset HUD frame
+        // Console Shot Power / Speed Telemetry Badge (top-center)
+        AnimatedVisibility(
+            visible = hud.shotFeedbackTimer > 0f && hud.lastShotType != ShotType.NONE && hud.lastShotKmh > 0,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(top = 56.dp)
+        ) {
+            ShotFeedbackBadge(
+                shotType = hud.lastShotType,
+                kmh = hud.lastShotKmh
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            // TOP-LEFT: Broadcast Scoreboard + Quick Utility Actions
+            // TOP-LEFT: Broadcast Scoreboard (or Training Live Bar) + Utility Icons
             Column(
                 modifier = Modifier.align(Alignment.TopStart),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -148,13 +180,24 @@ fun BroadcastHudOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    BroadcastScoreboard(
-                        homeScore = hud.homeScore,
-                        awayScore = hud.awayScore,
-                        remainingSeconds = hud.remainingSeconds
-                    )
+                    if (hud.gameMode == GameMode.TRAINING) {
+                        TrainingHudBanner(
+                            hud = hud,
+                            onFinishTraining = onFinishTraining
+                        )
+                    } else {
+                        BroadcastScoreboard(
+                            gameMode = hud.gameMode,
+                            homeCode = profile.currentClub.code,
+                            tournamentTitle = profile.activeTournament.title,
+                            homeKit = profile.activeHomeKit(),
+                            awayClub = hud.awayClub,
+                            homeScore = hud.homeScore,
+                            awayScore = hud.awayScore,
+                            remainingSeconds = hud.remainingSeconds
+                        )
+                    }
 
-                    // Compact glass utility buttons (48.dp minimum touch targets preserved)
                     IconButton(
                         onClick = onPauseClick,
                         modifier = Modifier
@@ -200,35 +243,84 @@ fun BroadcastHudOverlay(
                         )
                     }
                 }
+
+                // Live Training Drill Prompt Pill
+                AnimatedVisibility(
+                    visible = hud.gameMode == GameMode.TRAINING && hud.drillPrompt.isNotBlank(),
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xD80A233A))
+                            .border(1.dp, BroadcastCyanBorder, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                            .testTag("drill_prompt_pill")
+                    ) {
+                        Text(
+                            text = hud.drillPrompt,
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp, color = Color(0xFFD6F4FF))
+                        )
+                    }
+                }
+
+                // Live Crowd Chanting Indicator Pill
+                AnimatedVisibility(
+                    visible = hud.crowdChantActive,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xCC5E2A00))
+                            .border(1.dp, StaminaGold, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.crowd_chant_banner),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = StaminaGold)
+                        )
+                    }
+                }
             }
 
-            // TOP-RIGHT: Player 1 Status Card + Control Rules Callout
+            // TOP-RIGHT: Custom Player 1 Status Card + Callouts
             Column(
                 modifier = Modifier.align(Alignment.TopEnd),
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 PlayerOneCard(
+                    profile = profile,
                     stamina = hud.p1Stamina,
                     hasBall = hud.p1HasBall,
-                    appearance = appearance,
-                    playerLevel = playerLevel,
-                    overall = overall
+                    showRating = hud.gameMode != GameMode.TRAINING,
+                    liveRating = hud.liveMatchRating
                 )
 
-                AnimatedVisibility(
-                    visible = hud.showRuleHint,
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
+                AnimatedVisibility(visible = hud.assistToastActive, enter = fadeIn(), exit = fadeOut()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xEE7A4F00))
+                            .border(1.2.dp, StaminaGold, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("assist_toast_pill")
+                    ) {
+                        Text(
+                            text = "★ ASSISTÊNCIA DE ${profile.name}! ★",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = StaminaGold)
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = hud.showRuleHint, enter = fadeIn(), exit = fadeOut()) {
                     RuleHintCard(onClick = onDismissHint)
                 }
 
-                AnimatedVisibility(
-                    visible = hud.p1CallPassActive,
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
+                AnimatedVisibility(visible = hud.p1CallPassActive, enter = fadeIn(), exit = fadeOut()) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -237,60 +329,10 @@ fun BroadcastHudOverlay(
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = stringResource(R.string.call_pass_toast),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 13.sp,
-                                color = Color(0xFFBFF4FF)
-                            )
+                            text = "${profile.name} ${stringResource(R.string.call_pass_toast)}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, color = Color(0xFFBFF4FF))
                         )
                     }
-                }
-            }
-
-            if (hud.showFps) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x99102238))
-                        .border(1.dp, BroadcastCyanBorder.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                        .testTag("fps_meter")
-                ) {
-                    Text(
-                        text = "${hud.fps} FPS • ${"%.1f".format(hud.frameMs)} ms",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            color = if (hud.fps >= 50) TurfBright else StaminaGold,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = hud.feedbackText.isNotEmpty(),
-                enter = fadeIn() + scaleIn(initialScale = 0.88f),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 92.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xE60D2B18))
-                        .border(1.5.dp, TurfBright, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 18.dp, vertical = 7.dp)
-                        .testTag("action_feedback")
-                ) {
-                    Text(
-                        text = hud.feedbackText,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.sp
-                        )
-                    )
                 }
             }
 
@@ -306,14 +348,76 @@ fun BroadcastHudOverlay(
 }
 
 @Composable
+private fun TrainingHudBanner(
+    hud: HudUiState,
+    onFinishTraining: () -> Unit
+) {
+    val isTimed = hud.trainingDrill != TrainingDrill.FREE
+    val mins = hud.drillTimeRemaining / 60
+    val secs = hud.drillTimeRemaining % 60
+    val timerText = "%02d:%02d".format(mins, secs)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .testTag("training_hud_banner")
+            .clip(RoundedCornerShape(10.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xEE103D22), Color(0xEE0B2239))))
+            .border(1.2.dp, TurfBright, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    ) {
+        Column {
+            Text(
+                text = "TREINO • ${hud.trainingDrill.title}",
+                style = MaterialTheme.typography.labelSmall.copy(color = TurfBright, letterSpacing = 1.sp)
+            )
+            if (isTimed) {
+                val streakStr = if (hud.drillStreak >= 2) "  •  COMBO x${hud.drillStreak}" else ""
+                Text(
+                    text = "PTS: ${hud.drillScore}$streakStr  •  $timerText",
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp, color = Color.White)
+                )
+            } else {
+                Text(
+                    text = "GOLS: ${hud.p1Goals}  •  XP +${hud.trainingXpEarned}",
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp, color = Color.White)
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(StaminaGold)
+                .clickable(onClick = onFinishTraining)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .testTag("finish_training_button")
+        ) {
+            Icon(Icons.Filled.Flag, contentDescription = null, tint = Color(0xFF211300), modifier = Modifier.size(15.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.action_finish_training),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = Color(0xFF211300))
+            )
+        }
+    }
+}
+
+@Composable
 private fun BroadcastScoreboard(
+    gameMode: GameMode,
+    homeCode: String,
+    tournamentTitle: String,
+    homeKit: AppearancePresets.KitPalette,
+    awayClub: ClubInfo,
     homeScore: Int,
     awayScore: Int,
     remainingSeconds: Int
 ) {
     val mins = remainingSeconds / 60
     val secs = remainingSeconds % 60
-    val timeText = "%02d:%02d".format(mins, secs)
+    val timeText = if (remainingSeconds <= 0 && gameMode == GameMode.CHAMPIONSHIP) "OURO" else "%02d:%02d".format(mins, secs)
 
     Column(horizontalAlignment = Alignment.Start) {
         Row(
@@ -321,30 +425,28 @@ private fun BroadcastScoreboard(
             modifier = Modifier
                 .testTag("scoreboard_banner")
                 .clip(RoundedCornerShape(8.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(ScoreSlate, BroadcastBlueDark, ScoreRedDark, BroadcastBlueDark)
-                    )
-                )
+                .background(Brush.horizontalGradient(listOf(ScoreSlate, BroadcastBlueDark, ScoreRedDark, BroadcastBlueDark)))
                 .border(1.2.dp, BroadcastCyanBorder.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
                 .height(40.dp)
         ) {
-            // Home Team Badge + Code
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .background(Brush.verticalGradient(listOf(Color(0xFF475B78), Color(0xFF223045))))
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                OriginalTeamCrest(isHome = true, modifier = Modifier.size(24.dp))
+                ClubShieldBadge(
+                    primary = Color(homeKit.primaryR, homeKit.primaryG, homeKit.primaryB),
+                    accent = Color(homeKit.accentR, homeKit.accentG, homeKit.accentB),
+                    modifier = Modifier.size(24.dp)
+                )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = stringResource(R.string.team_home_code),
+                    text = homeCode,
                     style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, color = Color.White)
                 )
             }
 
-            // Center Score Box
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -354,30 +456,29 @@ private fun BroadcastScoreboard(
             ) {
                 Text(
                     text = "$homeScore - $awayScore",
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
-                    )
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                 )
             }
 
-            // Away Team Code + Badge
+            val awayCol = Color(awayClub.jerseyR, awayClub.jerseyG, awayClub.jerseyB)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .background(Brush.verticalGradient(listOf(ScoreRed, ScoreRedDark)))
+                    .background(Brush.verticalGradient(listOf(awayCol, awayCol.copy(alpha = 0.65f))))
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.team_away_code),
+                    text = awayClub.code,
                     style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, color = Color.White)
                 )
                 Spacer(modifier = Modifier.width(5.dp))
-                OriginalTeamCrest(isHome = false, modifier = Modifier.size(24.dp))
+                ClubShieldBadge(
+                    primary = awayCol,
+                    accent = Color(awayClub.accentR, awayClub.accentG, awayClub.accentB),
+                    modifier = Modifier.size(24.dp)
+                )
             }
 
-            // Match Clock
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -388,23 +489,19 @@ private fun BroadcastScoreboard(
             ) {
                 Text(
                     text = stringResource(R.string.hud_time_label),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 8.sp,
-                        color = Color(0xFFB5DCFF)
-                    )
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, color = Color(0xFFB5DCFF))
                 )
                 Text(
                     text = timeText,
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontSize = 18.sp,
                         lineHeight = 18.sp,
-                        color = Color.White
+                        color = if (timeText == "OURO") StaminaGold else Color.White
                     )
                 )
             }
         }
 
-        // Cup subtitle ribbon underneath scoreboard
         Box(
             modifier = Modifier
                 .padding(start = 18.dp)
@@ -414,20 +511,17 @@ private fun BroadcastScoreboard(
                 .padding(horizontal = 12.dp, vertical = 2.dp)
         ) {
             Text(
-                text = stringResource(R.string.cup_subtitle),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    letterSpacing = 1.sp,
-                    color = Color(0xFFE3F2FF)
-                )
+                text = if (gameMode == GameMode.CHAMPIONSHIP) tournamentTitle else stringResource(R.string.quick_match_subtitle),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.sp, color = Color(0xFFE3F2FF))
             )
         }
     }
 }
 
 @Composable
-fun OriginalTeamCrest(
-    isHome: Boolean,
+fun ClubShieldBadge(
+    primary: Color,
+    accent: Color,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
@@ -442,68 +536,80 @@ fun OriginalTeamCrest(
             lineTo(w * 0.08f, h * 0.20f)
             close()
         }
-
-        if (isHome) {
-            // Classic black-and-white vertical striped heraldic shield
-            drawPath(shield, color = Color(0xFF121720))
-            drawLine(Color.White, Offset(w * 0.36f, h * 0.16f), Offset(w * 0.36f, h * 0.78f), strokeWidth = w * 0.12f)
-            drawLine(Color.White, Offset(w * 0.64f, h * 0.16f), Offset(w * 0.64f, h * 0.78f), strokeWidth = w * 0.12f)
-            drawPath(shield, color = Color(0xFFE0ECFA), style = Stroke(width = w * 0.07f))
-        } else {
-            // Classic white & crimson diagonal sash heraldic shield
-            drawPath(shield, color = Color(0xFFF6F8FA))
-            drawLine(
-                color = ScoreRed,
-                start = Offset(w * 0.22f, h * 0.22f),
-                end = Offset(w * 0.78f, h * 0.78f),
-                strokeWidth = w * 0.22f,
-                cap = StrokeCap.Round
-            )
-            drawPath(shield, color = Color(0xFF202226), style = Stroke(width = w * 0.07f))
-        }
+        drawPath(shield, color = primary)
+        drawLine(
+            color = accent,
+            start = Offset(w * 0.22f, h * 0.22f),
+            end = Offset(w * 0.78f, h * 0.78f),
+            strokeWidth = w * 0.20f,
+            cap = StrokeCap.Round
+        )
+        drawPath(shield, color = Color(0xFFE6F0FA), style = Stroke(width = w * 0.07f))
     }
 }
 
 @Composable
 private fun PlayerOneCard(
+    profile: PlayerProfile,
     stamina: Float,
     hasBall: Boolean,
-    appearance: CustomPlayerAppearance = CustomPlayerAppearance(),
-    playerLevel: Int = 1,
-    overall: Int = 57
+    showRating: Boolean,
+    liveRating: Float
 ) {
+    val ratingColor = when {
+        liveRating >= 8.5f -> StaminaGold
+        liveRating >= 7.2f -> TurfBright
+        else -> BroadcastCyanBorder
+    }
+
     Box(
         contentAlignment = Alignment.CenterEnd,
         modifier = Modifier.testTag("player_one_card")
     ) {
-        // Main broadcast blue panel
         Column(
             modifier = Modifier
                 .padding(end = 26.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            BroadcastBlueBright.copy(alpha = 0.92f),
-                            BroadcastBlueDark.copy(alpha = 0.94f)
-                        )
-                    )
-                )
+                .background(Brush.verticalGradient(listOf(BroadcastBlueBright.copy(alpha = 0.92f), BroadcastBlueDark.copy(alpha = 0.94f))))
                 .border(1.2.dp, BroadcastCyanBorder.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
                 .padding(start = 12.dp, end = 34.dp, top = 5.dp, bottom = 6.dp)
-                .width(178.dp),
+                .width(198.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(
-                text = stringResource(R.string.hud_player_1),
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = 18.sp,
-                    lineHeight = 19.sp,
-                    color = Color.White
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = profile.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 17.sp, color = Color.White),
+                    modifier = Modifier.weight(1f)
                 )
-            )
+                if (showRating) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color(0xCC071322))
+                            .border(0.8.dp, ratingColor, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .testTag("live_rating_pill")
+                    ) {
+                        Text(
+                            text = "NOTA %.1f".format(liveRating),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, color = ratingColor, fontWeight = FontWeight.ExtraBold)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "OVR ${profile.overallRating}",
+                        style = MaterialTheme.typography.labelSmall.copy(color = StaminaGold, fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
 
-            // Stamina bar row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -511,10 +617,7 @@ private fun PlayerOneCard(
             ) {
                 Text(
                     text = stringResource(R.string.hud_stamina),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.sp,
-                        color = Color(0xFFD7EEFF)
-                    )
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, color = Color(0xFFD7EEFF))
                 )
                 Box(
                     modifier = Modifier
@@ -530,12 +633,7 @@ private fun PlayerOneCard(
                     } else {
                         Brush.horizontalGradient(listOf(Color(0xFFD93025), Color(0xFFFF6D00)))
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fillFraction)
-                            .height(8.dp)
-                            .background(barBrush)
-                    )
+                    Box(modifier = Modifier.fillMaxWidth(fillFraction).height(8.dp).background(barBrush))
                 }
             }
 
@@ -544,11 +642,8 @@ private fun PlayerOneCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = stringResource(R.string.hud_position_atk),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.sp,
-                        color = Color.White
-                    )
+                    text = "POS: ${profile.position.code} #${profile.jerseyNumber}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, color = Color.White)
                 )
                 Text(
                     text = if (hasBall) "COM A BOLA" else stringResource(R.string.hud_ask_pass_shoot),
@@ -560,9 +655,8 @@ private fun PlayerOneCard(
             }
         }
 
-        // Stylized circular chibi Player 1 avatar overlapping right edge
         ChibiPortraitAvatar(
-            appearance = appearance,
+            profile = profile,
             modifier = Modifier
                 .size(56.dp)
                 .clip(CircleShape)
@@ -572,30 +666,21 @@ private fun PlayerOneCard(
 }
 
 @Composable
-private fun ChibiPortraitAvatar(
-    appearance: CustomPlayerAppearance = CustomPlayerAppearance(),
+fun ChibiPortraitAvatar(
+    profile: PlayerProfile,
     modifier: Modifier = Modifier
 ) {
-    val skinOption = AppearanceCatalog.skinTones[
-        appearance.skinIndex.coerceIn(AppearanceCatalog.skinTones.indices)
-    ].color
-    val hairOption = AppearanceCatalog.hairColors[
-        appearance.hairColorIndex.coerceIn(AppearanceCatalog.hairColors.indices)
-    ].color
-    val kitOption = AppearanceCatalog.kits[
-        appearance.kitIndex.coerceIn(AppearanceCatalog.kits.indices)
-    ]
-    val skinColor = Color(skinOption.r, skinOption.g, skinOption.b)
-    val hairColor = Color(hairOption.r, hairOption.g, hairOption.b)
-    val jerseyColor = Color(kitOption.jersey.r, kitOption.jersey.g, kitOption.jersey.b)
-    val accentColor = Color(kitOption.accent.r, kitOption.accent.g, kitOption.accent.b)
     val desc = stringResource(R.string.cd_player_avatar)
-    Canvas(
-        modifier = modifier.semantics { contentDescription = desc }
-    ) {
+    val app = profile.toPlayerAppearance()
+    val kit = profile.activeHomeKit()
+    val skinCol = Color(app.skinR, app.skinG, app.skinB)
+    val hairCol = Color(app.hairR, app.hairG, app.hairB)
+    val kitCol = Color(kit.primaryR, kit.primaryG, kit.primaryB)
+    val collarCol = Color(kit.accentR, kit.accentG, kit.accentB)
+
+    Canvas(modifier = modifier.semantics { contentDescription = desc }) {
         val w = size.width
         val h = size.height
-        // Blue radial studio backdrop
         drawRect(
             brush = Brush.radialGradient(
                 colors = listOf(Color(0xFF4395D9), Color(0xFF11355D)),
@@ -603,102 +688,24 @@ private fun ChibiPortraitAvatar(
                 radius = w * 0.6f
             )
         )
-        // Shoulders & Sky-Blue/Black Jersey
-        drawOval(
-            color = jerseyColor,
-            topLeft = Offset(w * 0.16f, h * 0.72f),
-            size = Size(w * 0.68f, h * 0.40f)
-        )
-        drawOval(
-            color = accentColor,
-            topLeft = Offset(w * 0.36f, h * 0.72f),
-            size = Size(w * 0.28f, h * 0.14f)
-        )
-        // Neck
-        drawRect(
-            color = skinColor,
-            topLeft = Offset(w * 0.42f, h * 0.64f),
-            size = Size(w * 0.16f, h * 0.14f)
-        )
-        // Ears
-        drawCircle(skinColor, radius = w * 0.08f, center = Offset(w * 0.22f, h * 0.48f))
-        drawCircle(skinColor, radius = w * 0.08f, center = Offset(w * 0.78f, h * 0.48f))
-        // Smooth Chibi Face
-        drawOval(
-            color = skinColor,
-            topLeft = Offset(w * 0.24f, h * 0.24f),
-            size = Size(w * 0.52f, h * 0.48f)
-        )
-        // Soft Hair Crown & Quiff
-        drawOval(
-            color = hairColor,
-            topLeft = Offset(w * 0.20f, h * 0.11f),
-            size = Size(w * 0.60f, h * 0.30f)
-        )
-        drawOval(
-            color = hairColor.copy(alpha = 0.82f),
-            topLeft = Offset(w * 0.28f, h * 0.10f),
-            size = Size(w * 0.36f, h * 0.18f)
-        )
-        when (appearance.hairStyle) {
-            HairStyle.SPIKY -> {
-                for (i in -2..2) {
-                    val spike = Path().apply {
-                        moveTo(w * (0.5f + i * 0.09f) - w * 0.055f, h * 0.20f)
-                        lineTo(w * (0.5f + i * 0.09f), h * 0.035f)
-                        lineTo(w * (0.5f + i * 0.09f) + w * 0.055f, h * 0.20f)
-                        close()
-                    }
-                    drawPath(spike, color = hairColor)
-                }
-            }
-            HairStyle.CURLY -> {
-                for (i in 0..6) {
-                    val angle = kotlin.math.PI * (0.12 + i * 0.13)
-                    drawCircle(
-                        hairColor,
-                        radius = w * 0.085f,
-                        center = Offset(
-                            w * 0.5f + kotlin.math.cos(angle).toFloat() * w * 0.24f,
-                            h * 0.27f - kotlin.math.sin(angle).toFloat() * h * 0.15f
-                        )
-                    )
-                }
-            }
-            HairStyle.MOHAWK -> {
-                val mohawk = Path().apply {
-                    moveTo(w * 0.44f, h * 0.30f)
-                    quadraticTo(w * 0.46f, h * 0.02f, w * 0.5f, h * 0.01f)
-                    quadraticTo(w * 0.54f, h * 0.02f, w * 0.56f, h * 0.30f)
-                    close()
-                }
-                drawPath(mohawk, color = hairColor)
-            }
-            HairStyle.LONG -> {
-                drawRoundRect(
-                    color = hairColor,
-                    topLeft = Offset(w * 0.16f, h * 0.16f),
-                    size = Size(w * 0.13f, h * 0.58f),
-                    cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
-                )
-                drawRoundRect(
-                    color = hairColor,
-                    topLeft = Offset(w * 0.71f, h * 0.16f),
-                    size = Size(w * 0.13f, h * 0.58f),
-                    cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
-                )
-            }
-            HairStyle.CLASSIC -> Unit
-        }
-        // Expressive Eyes with catchlight
+        drawOval(color = kitCol, topLeft = Offset(w * 0.16f, h * 0.72f), size = Size(w * 0.68f, h * 0.40f))
+        drawOval(color = collarCol, topLeft = Offset(w * 0.36f, h * 0.72f), size = Size(w * 0.28f, h * 0.14f))
+        drawRect(color = skinCol, topLeft = Offset(w * 0.42f, h * 0.64f), size = Size(w * 0.16f, h * 0.14f))
+        drawCircle(skinCol, radius = w * 0.08f, center = Offset(w * 0.22f, h * 0.48f))
+        drawCircle(skinCol, radius = w * 0.08f, center = Offset(w * 0.78f, h * 0.48f))
+        drawOval(color = skinCol, topLeft = Offset(w * 0.24f, h * 0.24f), size = Size(w * 0.52f, h * 0.48f))
+
+        val hairH = 0.28f * app.hairVolume
+        drawOval(color = hairCol, topLeft = Offset(w * 0.19f, h * (0.28f - hairH * 0.62f)), size = Size(w * 0.62f, h * hairH))
+        drawOval(color = hairCol.copy(alpha = 0.9f), topLeft = Offset(w * 0.27f, h * (0.20f - hairH * 0.35f)), size = Size(w * 0.38f, h * (hairH * 0.65f)))
+
         for (ex in floatArrayOf(0.39f, 0.61f)) {
             drawCircle(Color.White, radius = w * 0.065f, center = Offset(w * ex, h * 0.48f))
-            drawCircle(Color(0xFF261A14), radius = w * 0.045f, center = Offset(w * ex, h * 0.485f))
+            drawCircle(Color(0xFF221712), radius = w * 0.045f, center = Offset(w * ex, h * 0.485f))
             drawCircle(Color.White, radius = w * 0.018f, center = Offset(w * (ex - 0.015f), h * 0.468f))
         }
-        // Friendly smile
         drawArc(
-            color = Color(0xFF8C4C3A),
+            color = Color(0xFF7D4332),
             startAngle = 20f,
             sweepAngle = 140f,
             useCenter = false,
@@ -724,23 +731,11 @@ private fun RuleHintCard(onClick: () -> Unit) {
     ) {
         Text(
             text = stringResource(R.string.hud_rule_control_p1),
-            style = TextStyle(
-                fontFamily = UiBodyFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 9.5.sp,
-                lineHeight = 12.sp,
-                color = Color.White
-            )
+            style = TextStyle(fontFamily = UiBodyFontFamily, fontWeight = FontWeight.Bold, fontSize = 9.5.sp, lineHeight = 12.sp, color = Color.White)
         )
         Text(
             text = stringResource(R.string.hud_rule_ai_others),
-            style = TextStyle(
-                fontFamily = UiBodyFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 9.sp,
-                lineHeight = 12.sp,
-                color = Color(0xFFD2E8FF)
-            )
+            style = TextStyle(fontFamily = UiBodyFontFamily, fontWeight = FontWeight.Medium, fontSize = 9.sp, lineHeight = 12.sp, color = Color(0xFFD2E8FF))
         )
     }
 }
@@ -768,25 +763,15 @@ private fun TacticalMinimap(
             val lineCol = Color(0xAAFFFFFF)
             val stroke = Stroke(width = 1.2.dp.toPx())
 
-            // Outer pitch boundary
-            drawRoundRect(
-                color = lineCol,
-                topLeft = Offset.Zero,
-                size = Size(w, h),
-                cornerRadius = CornerRadius(2.dp.toPx()),
-                style = stroke
-            )
-            // Halfway line & center circle
+            drawRoundRect(color = lineCol, topLeft = Offset.Zero, size = Size(w, h), cornerRadius = CornerRadius(2.dp.toPx()), style = stroke)
             drawLine(lineCol, Offset(w * 0.5f, 0f), Offset(w * 0.5f, h), strokeWidth = 1.dp.toPx())
             drawCircle(lineCol, radius = h * 0.16f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
 
-            // Left & right penalty boxes
             val penW = w * 0.16f
             val penH = h * 0.50f
             drawRect(lineCol, Offset(0f, (h - penH) * 0.5f), Size(penW, penH), style = stroke)
             drawRect(lineCol, Offset(w - penW, (h - penH) * 0.5f), Size(penW, penH), style = stroke)
 
-            // 14 Players on radar
             for (dot in hud.minimapPlayers) {
                 val cx = dot.normX * w
                 val cy = dot.normZ * h
@@ -805,7 +790,6 @@ private fun TacticalMinimap(
                 }
             }
 
-            // Ball dot
             val bx = hud.ballNormX * w
             val by = hud.ballNormZ * h
             drawCircle(Color.Black, radius = 3.0.dp.toPx(), center = Offset(bx, by))
@@ -813,3 +797,169 @@ private fun TacticalMinimap(
         }
     }
 }
+
+@Composable
+private fun ShotPowerGaugeBar(
+    charge: Float,
+    sweetSpot: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val c = charge.coerceIn(0f, 1f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.width(172.dp)
+    ) {
+        Text(
+            text = when {
+                sweetSpot -> "CHUTE PERFEITO!"
+                c > 0.92f -> "FORÇA MÁXIMA!"
+                c > 0.45f -> "BOMBA"
+                else -> "COLOCADO"
+            },
+            style = TextStyle(
+                fontFamily = BroadcastFontFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 11.sp,
+                letterSpacing = 0.8.sp,
+                color = if (sweetSpot) StaminaGold else Color.White,
+                shadow = Shadow(color = Color.Black, offset = Offset(1f, 1f), blurRadius = 4f)
+            )
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(14.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(Color(0xDD081320))
+                .border(
+                    width = if (sweetSpot) 2.dp else 1.2.dp,
+                    color = if (sweetSpot) Color(0xFFFFD54F) else Color(0xCCFFFFFF),
+                    shape = RoundedCornerShape(7.dp)
+                )
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+
+                // Power fill bar
+                val fillW = w * c
+                val barBrush = Brush.horizontalGradient(
+                    colorStops = arrayOf(
+                        0.0f to TurfBright,
+                        0.50f to StaminaGold,
+                        0.76f to Color(0xFFFF9100),
+                        1.0f to Color(0xFFFF1744)
+                    )
+                )
+                drawRoundRect(
+                    brush = barBrush,
+                    topLeft = Offset.Zero,
+                    size = Size(fillW, h),
+                    cornerRadius = CornerRadius(h * 0.5f, h * 0.5f)
+                )
+
+                // Golden Sweet-Spot Zone (72% - 92%)
+                val szStart = w * 0.72f
+                val szEnd = w * 0.92f
+                drawRect(
+                    color = Color(0x55FFF176),
+                    topLeft = Offset(szStart, 0f),
+                    size = Size(szEnd - szStart, h)
+                )
+                drawLine(
+                    color = Color(0xFFFFEA00),
+                    start = Offset(szStart, 0f),
+                    end = Offset(szStart, h),
+                    strokeWidth = 2.dp.toPx()
+                )
+                drawLine(
+                    color = Color(0xFFFFEA00),
+                    start = Offset(szEnd, 0f),
+                    end = Offset(szEnd, h),
+                    strokeWidth = 2.dp.toPx()
+                )
+
+                // Glowing moving cursor marker
+                val markerX = fillW.coerceIn(2.dp.toPx(), w - 2.dp.toPx())
+                drawRect(
+                    color = if (sweetSpot) Color.White else Color(0xFFE0F7FA),
+                    topLeft = Offset(markerX - 2.dp.toPx(), 0f),
+                    size = Size(4.dp.toPx(), h)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShotFeedbackBadge(
+    shotType: ShotType,
+    kmh: Int
+) {
+    val label = when (shotType) {
+        ShotType.PERFECT -> "CHUTE PERFEITO!"
+        ShotType.VOLLEY -> "VOLEIO!"
+        ShotType.POWER -> "BOMBA!"
+        ShotType.FINESSE -> "COLOCADO!"
+        ShotType.NONE -> ""
+    }
+    val bgBrush = when (shotType) {
+        ShotType.PERFECT -> Brush.horizontalGradient(listOf(Color(0xEEFF6D00), Color(0xEEFFC400), Color(0xEEFF3D00)))
+        ShotType.VOLLEY -> Brush.horizontalGradient(listOf(Color(0xEE00B8D4), Color(0xEE00E5FF)))
+        ShotType.POWER -> Brush.horizontalGradient(listOf(Color(0xEED50000), Color(0xEEFF6D00)))
+        ShotType.FINESSE -> Brush.horizontalGradient(listOf(Color(0xEE00897B), Color(0xEE43A047)))
+        ShotType.NONE -> Brush.horizontalGradient(listOf(BroadcastBlueDark, BroadcastBlueDark))
+    }
+    val borderColor = when (shotType) {
+        ShotType.PERFECT -> Color(0xFFFFF59D)
+        ShotType.VOLLEY -> Color(0xFFB2EBF2)
+        ShotType.POWER -> Color(0xFFFFAB91)
+        ShotType.FINESSE -> Color(0xFFB9F6CA)
+        ShotType.NONE -> BroadcastCyanBorder
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .testTag("shot_feedback_badge")
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgBrush)
+            .border(1.6.dp, borderColor, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(
+                fontFamily = BroadcastFontFamily,
+                fontWeight = FontWeight.Black,
+                fontSize = 15.sp,
+                letterSpacing = 1.sp,
+                color = if (shotType == ShotType.PERFECT || shotType == ShotType.VOLLEY) Color(0xFF1A1000) else Color.White,
+                shadow = Shadow(
+                    color = if (shotType == ShotType.PERFECT || shotType == ShotType.VOLLEY) Color.Transparent else Color.Black.copy(alpha = 0.6f),
+                    offset = Offset(1f, 1f),
+                    blurRadius = 3f
+                )
+            )
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xCC0A1422))
+                .padding(horizontal = 8.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = "$kmh km/h",
+                style = TextStyle(
+                    fontFamily = BroadcastFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 14.sp,
+                    color = if (shotType == ShotType.PERFECT) StaminaGold else Color.White
+                )
+            )
+        }
+    }
+}
+

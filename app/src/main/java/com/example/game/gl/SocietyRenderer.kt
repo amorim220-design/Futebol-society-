@@ -1,11 +1,8 @@
 package com.example.game.gl
 
-import android.content.res.AssetManager
 import android.opengl.GLES30
 import android.opengl.Matrix
 import com.example.game.engine.CameraMode
-import com.example.game.engine.GraphicsQuality
-import com.example.game.engine.HairStyle
 import com.example.game.engine.HudUiState
 import com.example.game.engine.MatchPhase
 import com.example.game.engine.PitchSpec
@@ -15,30 +12,30 @@ import com.example.game.engine.SocietyEngine
 import com.example.game.engine.Team
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.exp
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
  * High-performance OpenGL ES 3.0 renderer for Society 7v7.
- * Batches the entire smooth stadium environment and cheering crowd into a single GPU VAO
- * and pre-allocates all character matrices so frame rendering runs at smooth 60fps with zero stalls.
+ * Supports:
+ * - Cinematic gliding stadium menu preview camera
+ * - Close-up 3D hero turntable camera in Player Customizer
+ * - TV Broadcast & Dynamic Pro gameplay cameras
+ * - Custom home & rival club kits, custom P1 cleats/skin/hair, and reactive shouting crowd animation
  */
 class SocietyRenderer(
     private val engine: SocietyEngine,
-    private val assets: AssetManager? = null,
     private val onHudSnapshot: (HudUiState) -> Unit
 ) {
 
-    // Shader programs
     private var charProgram = 0
     private var staticArenaProgram = 0
     private var turfProgram = 0
     private var ballProgram = 0
     private var netProgram = 0
     private var haloProgram = 0
-    private var texturedProgram = 0
+    private var fxProgram = 0
 
-    // Cached uniform locations
     private var cModel = 0; private var cViewProj = 0; private var cCamPos = 0
     private var cBaseCol = 0; private var cAccentCol = 0; private var cPattern = 0
     private var cShininess = 0; private var cRim = 0; private var cAlpha = 0
@@ -48,6 +45,7 @@ class SocietyRenderer(
 
     private var tViewProj = 0; private var tCamPos = 0; private var tTime = 0
     private var tShadows = 0; private var tShadowCount = 0; private var tP1Ring = 0
+    private var tShotAim = 0; private var tDrillTarget = 0
 
     private var bModel = 0; private var bViewProj = 0; private var bCamPos = 0
 
@@ -56,23 +54,17 @@ class SocietyRenderer(
 
     private var hModel = 0; private var hViewProj = 0; private var hColA = 0; private var hColB = 0; private var hMode = 0
 
-    private var txModel = 0; private var txViewProj = 0; private var txCamPos = 0; private var txTexture = 0
+    private var fxModel = 0; private var fxViewProj = 0; private var fxColA = 0; private var fxColB = 0
+    private var fxAlpha = 0; private var fxMode = 0
 
-    // GPU Meshes
     private var sphereMesh: GlMesh? = null
-    private var capsuleMesh: GlMesh? = null
-    private var torsoMesh: GlMesh? = null
-    private var hairMesh: GlMesh? = null
-    private var cylinderMesh: GlMesh? = null
     private var coneMesh: GlMesh? = null
     private var turfPlaneMesh: GlMesh? = null
     private var quadMesh: GlMesh? = null
     private var goalNetMesh: GlMesh? = null
     private var stadiumBatchMesh: StaticColorMesh? = null
-    // Modelo GLB do P1 (malha única texturizada, sem rig). Null = fallback procedural.
-    private var p1GlbMesh: GlbMesh? = null
+    private var proMeshes: CharacterMeshFactory.ProCharacterMeshes? = null
 
-    // Pre-allocated scratch matrices & vectors (zero allocations per frame!)
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
     private val viewProjMatrix = FloatArray(16)
@@ -84,52 +76,18 @@ class SocietyRenderer(
     private val projectIn = FloatArray(4)
     private val projectOut = FloatArray(4)
 
-    // Camera state
     private var camLookX = 0f
-    private var camLookZ = -1.0f
+    private var camLookY = 0.25f
+    private var camLookZ = -1.6f
     private var camPosX = 0f
-    private var camPosY = 16.2f
-    private var camPosZ = 25.0f
+    private var camPosY = 25.8f
+    private var camPosZ = 39.8f
     private var screenAspect = 16f / 9f
 
     private var lastFrameNanos = 0L
     private var elapsedTime = 0f
     private var hudEmitAccum = 0f
-    private var simulationAccumulator = 0f
-    private var smoothedFrameMs = 16.7f
-    private var projectedX = 0.5f
-    private var projectedY = 0.5f
-    private var projectedInView = true
-    private var projectedHeadX = 0.5f
-    private var projectedHeadY = 0.72f
-    private var projectedFootY = 0.80f
-    private var projectedVisible = true
     private var initialized = false
-
-    private companion object {
-        const val FIXED_STEP_SECONDS = 1f / 60f
-        val FENCE_SIDES = floatArrayOf(-1f, 1f)
-        val HALO_POSITIONS = arrayOf(
-            floatArrayOf(-16.5f, 13.2f, -23.8f),
-            floatArrayOf(16.5f, 13.2f, -23.8f),
-            floatArrayOf(-28.6f, 13.2f, -15.6f),
-            floatArrayOf(28.6f, 13.2f, -15.6f)
-        )
-        // Segmentos de display de 7 segmentos: a, b, c, d, e, f, g.
-        const val P1_GLB_ASSET = "models/jogador_p1.glb"
-        val DIGIT_SEGMENTS = arrayOf(
-            booleanArrayOf(true, true, true, true, true, true, false),
-            booleanArrayOf(false, true, true, false, false, false, false),
-            booleanArrayOf(true, true, false, true, true, false, true),
-            booleanArrayOf(true, true, true, true, false, false, true),
-            booleanArrayOf(false, true, true, false, false, true, true),
-            booleanArrayOf(true, false, true, true, false, true, true),
-            booleanArrayOf(true, false, true, true, true, true, true),
-            booleanArrayOf(true, true, true, false, false, false, false),
-            booleanArrayOf(true, true, true, true, true, true, true),
-            booleanArrayOf(true, true, true, true, false, true, true)
-        )
-    }
 
     fun onSurfaceCreated() {
         GLES30.glClearColor(0.05f, 0.08f, 0.14f, 1.0f)
@@ -146,55 +104,26 @@ class SocietyRenderer(
         ballProgram = Shaders.compileProgram(Shaders.STANDARD_VS, Shaders.BALL_FS)
         netProgram = Shaders.compileProgram(Shaders.NET_VS, Shaders.NET_FS)
         haloProgram = Shaders.compileProgram(Shaders.HALO_VS, Shaders.HALO_FS)
-        texturedProgram = Shaders.compileProgram(Shaders.STANDARD_VS, Shaders.TEXTURED_FS)
+        fxProgram = Shaders.compileProgram(Shaders.HALO_VS, Shaders.FX_FS)
 
         cacheUniforms()
 
-        // Orçamento de renderização por qualidade: menos triângulos no modo leve,
-        // sem mudar regras nem silhueta dos jogadores.
-        val quality = engine.graphicsQuality
-        val sphereStacks = when (quality) { GraphicsQuality.LOW -> 8; GraphicsQuality.MEDIUM -> 10; GraphicsQuality.HIGH -> 12 }
-        val sphereSlices = when (quality) { GraphicsQuality.LOW -> 12; GraphicsQuality.MEDIUM -> 16; GraphicsQuality.HIGH -> 18 }
-        val torsoSlices = when (quality) { GraphicsQuality.LOW -> 12; GraphicsQuality.MEDIUM -> 14; GraphicsQuality.HIGH -> 16 }
-        val rawSphere = MeshBuilder.createSphereRaw(stacks = sphereStacks, slices = sphereSlices)
-        val rawTorso = MeshBuilder.createTorsoRaw(slices = torsoSlices)
-        val rawCylinder = MeshBuilder.createCylinderRaw(slices = if (quality == GraphicsQuality.LOW) 8 else 12)
+        val rawSphere = MeshBuilder.createSphereRaw(stacks = 12, slices = 18)
+        val rawTorso = MeshBuilder.createTorsoRaw(slices = 16)
+        val rawCylinder = MeshBuilder.createCylinderRaw(slices = 12)
         val rawRoundedBox = MeshBuilder.createRoundedBoxRaw(1f, 1f, 1f)
 
         sphereMesh = GlMesh(rawSphere.vertices, rawSphere.indices)
-        torsoMesh = GlMesh(rawTorso.vertices, rawTorso.indices)
-        cylinderMesh = GlMesh(rawCylinder.vertices, rawCylinder.indices)
-        capsuleMesh = MeshBuilder.createCapsule(
-            radius = 0.5f,
-            cylinderHeight = 1.0f,
-            hemiStacks = if (quality == GraphicsQuality.LOW) 4 else 6,
-            slices = if (quality == GraphicsQuality.LOW) 10 else 14
-        )
-        hairMesh = MeshBuilder.createHairCap(
-            stacks = if (quality == GraphicsQuality.LOW) 7 else 10,
-            slices = if (quality == GraphicsQuality.LOW) 12 else 16
-        )
-        coneMesh = MeshBuilder.createInvertedCone(slices = if (quality == GraphicsQuality.LOW) 10 else 14)
-        turfPlaneMesh = MeshBuilder.createHorizontalPlane(width = 76f, depth = 52f, subX = 2, subZ = 2)
+        coneMesh = MeshBuilder.createInvertedCone(slices = 14)
+        turfPlaneMesh = MeshBuilder.createHorizontalPlane(width = 96f, depth = 72f, subX = 2, subZ = 2)
         quadMesh = MeshBuilder.createVerticalQuad(1f, 1f)
         goalNetMesh = MeshBuilder.createGoalNet(
             depth = PitchSpec.GOAL_DEPTH,
             halfW = PitchSpec.GOAL_HALF_WIDTH,
             height = PitchSpec.GOAL_HEIGHT
         )
-
-        // Batch the ENTIRE smooth stadium + cheering crowd into ONE single GPU VAO!
         stadiumBatchMesh = buildBatchedStadium(rawSphere, rawTorso, rawCylinder, rawRoundedBox)
-
-        // Modelo novo do P1: só UMA cópia em campo (os 13 de IA seguem procedurais
-        // leves e trocam cor de time). Na qualidade Baixa ele não entra, para
-        // segurar o FPS em aparelho fraco; se o GLB falhar, cai no procedural.
-        p1GlbMesh?.release()
-        p1GlbMesh = if (quality != GraphicsQuality.LOW) {
-            assets?.let { GlbMesh.load(it, P1_GLB_ASSET) }
-        } else {
-            null
-        }
+        proMeshes = CharacterMeshFactory.buildAll()
 
         lastFrameNanos = System.nanoTime()
         initialized = true
@@ -223,6 +152,8 @@ class SocietyRenderer(
         tShadows = GLES30.glGetUniformLocation(turfProgram, "uShadows")
         tShadowCount = GLES30.glGetUniformLocation(turfProgram, "uShadowCount")
         tP1Ring = GLES30.glGetUniformLocation(turfProgram, "uP1Ring")
+        tShotAim = GLES30.glGetUniformLocation(turfProgram, "uShotAim")
+        tDrillTarget = GLES30.glGetUniformLocation(turfProgram, "uDrillTarget")
 
         bModel = GLES30.glGetUniformLocation(ballProgram, "uModel")
         bViewProj = GLES30.glGetUniformLocation(ballProgram, "uViewProj")
@@ -242,10 +173,12 @@ class SocietyRenderer(
         hColB = GLES30.glGetUniformLocation(haloProgram, "uColorB")
         hMode = GLES30.glGetUniformLocation(haloProgram, "uMode")
 
-        txModel = GLES30.glGetUniformLocation(texturedProgram, "uModel")
-        txViewProj = GLES30.glGetUniformLocation(texturedProgram, "uViewProj")
-        txCamPos = GLES30.glGetUniformLocation(texturedProgram, "uCamPos")
-        txTexture = GLES30.glGetUniformLocation(texturedProgram, "uTexture")
+        fxModel = GLES30.glGetUniformLocation(fxProgram, "uModel")
+        fxViewProj = GLES30.glGetUniformLocation(fxProgram, "uViewProj")
+        fxColA = GLES30.glGetUniformLocation(fxProgram, "uColorA")
+        fxColB = GLES30.glGetUniformLocation(fxProgram, "uColorB")
+        fxAlpha = GLES30.glGetUniformLocation(fxProgram, "uAlpha")
+        fxMode = GLES30.glGetUniformLocation(fxProgram, "uFxMode")
     }
 
     fun onSurfaceChanged(width: Int, height: Int) {
@@ -259,22 +192,11 @@ class SocietyRenderer(
         val now = System.nanoTime()
         val rawDt = ((now - lastFrameNanos) / 1_000_000_000.0).toFloat()
         lastFrameNanos = now
-        val frameDt = rawDt.coerceIn(0.001f, 0.10f)
-        val frameMs = frameDt * 1000f
-        smoothedFrameMs += (frameMs - smoothedFrameMs) * 0.08f
-        elapsedTime += frameDt
+        val dt = rawDt.coerceIn(0.001f, 0.033f)
+        elapsedTime += dt
 
-        // Simulação em passos fixos de 60 Hz (máx. 3 por quadro): o jogo não acelera
-        // nem desacelera conforme o FPS do aparelho, e quadros pesados não viram espiral.
-        simulationAccumulator = (simulationAccumulator + frameDt).coerceAtMost(0.05f)
-        var steps = 0
-        while (simulationAccumulator >= FIXED_STEP_SECONDS && steps < 3) {
-            engine.update(FIXED_STEP_SECONDS)
-            simulationAccumulator -= FIXED_STEP_SECONDS
-            steps++
-        }
-        if (steps == 3) simulationAccumulator = 0f
-        updateCamera(frameDt)
+        engine.update(dt)
+        updateCamera(dt)
 
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
@@ -283,125 +205,139 @@ class SocietyRenderer(
         drawBatchedStadium()
 
         for (player in engine.players) {
-            val glb = p1GlbMesh
-            if (player.isUserControlled && glb != null &&
-                engine.graphicsQuality != GraphicsQuality.LOW
-            ) {
-                drawGlbPlayer(player, glb)
-            } else {
-                drawChibiPlayer(player)
-            }
+            if (!player.active) continue
+            drawProCharacter(player)
         }
 
         val p1 = engine.players[0]
-        drawP1FloatingMarker(p1)
+        if (engine.phase != MatchPhase.CUSTOMIZE_SHOWCASE && engine.phase != MatchPhase.MENU_PREVIEW) {
+            drawP1FloatingMarker(p1)
+        }
+        drawBallTrail()
         drawSoccerBall()
         drawNetsAndFences()
-        if (engine.graphicsQuality != GraphicsQuality.LOW) {
-            drawFloodlightHalos()
-        }
+        drawFxParticles()
+        drawFloodlightHalos()
 
-        hudEmitAccum += frameDt
-        if (hudEmitAccum >= 0.05f) {
+        hudEmitAccum += dt
+        if (hudEmitAccum >= 0.016f) {
             hudEmitAccum = 0f
-            projectToScreen(p1.x, p1.y + 2.55f, p1.z)
-            projectedHeadX = projectedX
-            projectedHeadY = projectedY
-            projectedVisible = projectedInView
-            projectToScreen(p1.x, 0.0f, p1.z + 1.05f)
-            projectedFootY = projectedY
-            val fps = (1000f / smoothedFrameMs.coerceAtLeast(1f)).toInt().coerceIn(1, 240)
-            onHudSnapshot(
-                engine.buildHudState(
-                    projectedHeadX,
-                    projectedHeadY,
-                    projectedFootY,
-                    projectedVisible,
-                    fps = fps,
-                    frameMs = smoothedFrameMs
-                )
-            )
+            val (headX, headY, visible) = projectToScreen(p1.x, p1.y + 2.65f, p1.z)
+            val (_, footY, _) = projectToScreen(p1.x, 0.0f, p1.z + 1.05f)
+            onHudSnapshot(engine.buildHudState(headX, headY, footY, visible))
         }
     }
 
     fun release() {
         initialized = false
         sphereMesh?.release(); sphereMesh = null
-        capsuleMesh?.release(); capsuleMesh = null
-        torsoMesh?.release(); torsoMesh = null
-        hairMesh?.release(); hairMesh = null
-        cylinderMesh?.release(); cylinderMesh = null
         coneMesh?.release(); coneMesh = null
         turfPlaneMesh?.release(); turfPlaneMesh = null
         quadMesh?.release(); quadMesh = null
         goalNetMesh?.release(); goalNetMesh = null
         stadiumBatchMesh?.release(); stadiumBatchMesh = null
-        p1GlbMesh?.release(); p1GlbMesh = null
+        proMeshes?.release(); proMeshes = null
     }
 
     private fun updateCamera(dt: Float) {
         val ball = engine.ball
         val p1 = engine.players[0]
-        val isBroadcast = engine.cameraMode == CameraMode.BROADCAST
-        val isGoal = engine.phase == MatchPhase.GOAL_CELEBRATION
+        val phase = engine.phase
+        val isFixedWide = engine.cameraMode == CameraMode.BROADCAST
 
-        val targetLookX = when {
-            isGoal -> ball.x.coerceIn(-18f, 18f)
-            isBroadcast -> (ball.x * 0.42f + p1.x * 0.14f).coerceIn(-10.5f, 10.5f)
-            else -> (ball.x * 0.55f + p1.x * 0.35f).coerceIn(-15.5f, 15.5f)
-        }
-        val targetLookZ = when {
-            isGoal -> ball.z.coerceIn(-8f, 8f)
-            isBroadcast -> (ball.z * 0.16f - 1.2f).coerceIn(-3.5f, 2.2f)
-            else -> (ball.z * 0.32f + p1.z * 0.18f - 0.8f).coerceIn(-6.0f, 5.0f)
+        // Compensate distance slightly on narrower/tablet aspect ratios so both goals stay 100% visible
+        val aspectScale = (1.76f / screenAspect.coerceIn(1.15f, 2.2f)).coerceIn(0.95f, 1.48f)
+
+        val targetLookX: Float
+        val targetLookY: Float
+        val targetLookZ: Float
+        val targetCamX: Float
+        val targetCamY: Float
+        val targetCamZ: Float
+        val fov: Float
+
+        when (phase) {
+            MatchPhase.CUSTOMIZE_SHOWCASE -> {
+                // Studio portrait close-up framing the sculpted 3D character cleanly on the left half
+                targetLookX = p1.x + 1.10f
+                targetLookY = 1.12f
+                targetLookZ = p1.z
+                targetCamX = p1.x + 1.05f
+                targetCamY = 1.46f
+                targetCamZ = p1.z + 3.90f
+                fov = 33f
+            }
+            MatchPhase.MENU_PREVIEW -> {
+                // Gentle cinematic wide stadium overview
+                val sweep = sin(elapsedTime * 0.24f)
+                targetLookX = sweep * 4.5f
+                targetLookY = 0.5f
+                targetLookZ = -2.0f
+                targetCamX = sweep * 6.5f
+                targetCamY = 22.0f * aspectScale
+                targetCamZ = 34.5f * aspectScale
+                fov = 39f
+            }
+            else -> {
+                if (isFixedWide) {
+                    // Rock-solid FIXED wide stadium camera framing the entire 7v7 pitch & both goals
+                    targetLookX = 0f
+                    targetLookY = 0.25f
+                    targetLookZ = -1.6f
+                    targetCamX = 0f
+                    targetCamY = 26.2f * aspectScale
+                    targetCamZ = 40.4f * aspectScale
+                    fov = 39.5f
+                } else {
+                    // Optional Dynamic Pro follow camera (also widened for better field vision)
+                    targetLookX = (ball.x * 0.45f + p1.x * 0.25f).coerceIn(-12.5f, 12.5f)
+                    targetLookY = 0.35f
+                    targetLookZ = (ball.z * 0.22f + p1.z * 0.12f - 1.2f).coerceIn(-4.5f, 3.5f)
+                    targetCamX = targetLookX * 0.80f
+                    targetCamY = 18.8f * aspectScale
+                    targetCamZ = targetLookZ + 29.5f * aspectScale
+                    fov = 40.0f
+                }
+            }
         }
 
-        val targetCamY = when {
-            isGoal -> 11.2f
-            isBroadcast -> 16.4f
-            else -> 12.6f
+        val smoothRate = when {
+            phase == MatchPhase.CUSTOMIZE_SHOWCASE -> 7.5f
+            isFixedWide && phase != MatchPhase.MENU_PREVIEW -> 9.5f
+            else -> 5.5f
         }
-        val targetCamZ = when {
-            isGoal -> targetLookZ + 17.5f
-            isBroadcast -> targetLookZ + 25.2f
-            else -> targetLookZ + 20.0f
-        }
-        val targetCamX = targetLookX * (if (isBroadcast) 0.72f else 0.88f)
-
-        val smooth = 1f - exp(-dt * 4.2f)
+        val smooth = (dt * smoothRate).coerceAtMost(1f)
         camLookX += (targetLookX - camLookX) * smooth
+        camLookY += (targetLookY - camLookY) * smooth
         camLookZ += (targetLookZ - camLookZ) * smooth
         camPosX += (targetCamX - camPosX) * smooth
         camPosY += (targetCamY - camPosY) * smooth
         camPosZ += (targetCamZ - camPosZ) * smooth
 
-        val fov = when {
-            isGoal -> 34f
-            isBroadcast -> 37.5f
-            else -> 40.5f
-        }
-        Matrix.perspectiveM(projMatrix, 0, fov, screenAspect, 1.0f, 160f)
+        // Keep fixed wide camera completely steady (no shake or FOV jump)
+        val allowJuice = !isFixedWide && phase != MatchPhase.CUSTOMIZE_SHOWCASE && phase != MatchPhase.MENU_PREVIEW
+        val shake = if (allowJuice) engine.cameraShake * 0.6f else 0f
+        val shakeX = if (shake > 0.002f) sin(elapsedTime * 57f) * shake else 0f
+        val shakeY = if (shake > 0.002f) cos(elapsedTime * 63f) * shake * 0.7f else 0f
+        val punchedFov = (fov + if (allowJuice) engine.cameraFovPunch * 0.55f else 0f).coerceIn(28f, 52f)
+
+        Matrix.perspectiveM(projMatrix, 0, punchedFov, screenAspect, 0.5f, 200f)
         Matrix.setLookAtM(
             viewMatrix, 0,
-            camPosX, camPosY, camPosZ,
-            camLookX, 0.35f, camLookZ,
+            camPosX + shakeX, camPosY + shakeY, camPosZ,
+            camLookX + shakeX * 0.65f, camLookY + shakeY * 0.45f, camLookZ,
             0f, 1f, 0f
         )
         Matrix.multiplyMM(viewProjMatrix, 0, projMatrix, 0, viewMatrix, 0)
     }
 
-    private fun projectToScreen(wx: Float, wy: Float, wz: Float) {
+    private fun projectToScreen(wx: Float, wy: Float, wz: Float): Triple<Float, Float, Boolean> {
         projectIn[0] = wx; projectIn[1] = wy; projectIn[2] = wz; projectIn[3] = 1f
         Matrix.multiplyMV(projectOut, 0, viewProjMatrix, 0, projectIn, 0)
-        if (projectOut[3] <= 0.1f) {
-            projectedX = 0.5f
-            projectedY = 0.5f
-            projectedInView = false
-            return
-        }
-        projectedX = (projectOut[0] / projectOut[3] + 1f) * 0.5f
-        projectedY = (1f - projectOut[1] / projectOut[3]) * 0.5f
-        projectedInView = projectedX in -0.05f..1.05f && projectedY in -0.05f..1.05f
+        if (projectOut[3] <= 0.1f) return Triple(0.5f, 0.5f, false)
+        val sx = (projectOut[0] / projectOut[3] + 1f) * 0.5f
+        val sy = (1f - projectOut[1] / projectOut[3]) * 0.5f
+        return Triple(sx, sy, sx in -0.05f..1.05f && sy in -0.05f..1.05f)
     }
 
     private fun drawNightSky() {
@@ -411,8 +347,8 @@ class SocietyRenderer(
         GLES30.glDisable(GLES30.GL_CULL_FACE)
 
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, camLookX, 16f, -44f)
-        Matrix.scaleM(modelMatrix, 0, 145f, 48f, 1f)
+        Matrix.translateM(modelMatrix, 0, camLookX, 20f, -48f)
+        Matrix.scaleM(modelMatrix, 0, 210f, 72f, 1f)
         GLES30.glUniformMatrix4fv(hModel, 1, false, modelMatrix, 0)
         GLES30.glUniformMatrix4fv(hViewProj, 1, false, viewProjMatrix, 0)
         GLES30.glUniform3f(hColA, 0.04f, 0.07f, 0.13f)
@@ -433,7 +369,7 @@ class SocietyRenderer(
 
         var idx = 0
         for (p in engine.players) {
-            if (idx >= 14) break
+            if (!p.active || idx >= 14) continue
             shadowUniformBuffer[idx * 4] = p.x + 0.12f
             shadowUniformBuffer[idx * 4 + 1] = p.z - 0.08f
             shadowUniformBuffer[idx * 4 + 2] = 0.72f + p.y * 0.18f
@@ -453,6 +389,20 @@ class SocietyRenderer(
 
         val p1 = engine.players[0]
         GLES30.glUniform4f(tP1Ring, p1.x, p1.z, engine.p1CallPassPulse, if (b.ownerId == p1.id) 1f else 0f)
+        GLES30.glUniform4f(
+            tShotAim,
+            engine.shotAimX,
+            engine.shotAimZ,
+            engine.shotCharge,
+            if (engine.shotSweetSpot) 1f else 0f
+        )
+        GLES30.glUniform4f(
+            tDrillTarget,
+            engine.drillTargetX,
+            engine.drillTargetZ,
+            engine.drillTargetRadius,
+            engine.drillTargetMode.toFloat()
+        )
         turf.draw()
     }
 
@@ -462,9 +412,12 @@ class SocietyRenderer(
         GLES30.glUniformMatrix4fv(saViewProj, 1, false, viewProjMatrix, 0)
         GLES30.glUniform3f(saCamPos, camPosX, camPosY, camPosZ)
         GLES30.glUniform1f(saTime, elapsedTime)
+        val excitement = engine.crowdExcitement.coerceIn(0f, 1f)
         val isGoal = engine.phase == MatchPhase.GOAL_CELEBRATION
-        GLES30.glUniform1f(saCheerAmp, if (isGoal) 0.45f else 0.06f)
-        GLES30.glUniform1f(saCheerFreq, if (isGoal) 11.0f else 2.2f)
+        val amp = if (isGoal) 0.48f else (0.06f + excitement * 0.26f)
+        val freq = if (isGoal) 11.5f else (2.4f + excitement * 5.8f)
+        GLES30.glUniform1f(saCheerAmp, amp)
+        GLES30.glUniform1f(saCheerFreq, freq)
         batch.draw()
     }
 
@@ -487,57 +440,15 @@ class SocietyRenderer(
     }
 
     /**
-     * P1 com o modelo GLB novo. É malha única sem rig: braços/pernas NÃO se
-     * mexem separados; a animação é do corpo inteiro (quique e balanço ao
-     * correr, inclinação na direção do movimento, squash leve, giro do
-     * drible, impulso do chute e respiração parado). A sombra no gramado já
-     * vem do shader do campo, igual aos outros jogadores.
+     * Renders a sculpted Pixar-style professional 3D character modeled after the reference portrait:
+     * sculpted head with rosy cheeks & button nose, curved ears, multi-layer glossy brown eyes
+     * with dual studio catchlights, arched eyelashes & eyebrows, warm smile, layered swept hair,
+     * flared raglan V-neck jersey with left-chest striped shield crest + gold star, tailored shorts
+     * with red hem trim & mini thigh crest, 5-fingered sculpted hands, ribbed high football socks,
+     * and pro striped sneakers with 3D criss-cross white laces.
      */
-    private fun drawGlbPlayer(p: PlayerState, mesh: GlbMesh) {
-        GLES30.glUseProgram(texturedProgram)
-        GLES30.glUniformMatrix4fv(txViewProj, 1, false, viewProjMatrix, 0)
-        GLES30.glUniform3f(txCamPos, camPosX, camPosY, camPosZ)
-        GLES30.glUniform1i(txTexture, 0)
-        // Material do modelo é double-sided (cabelo/mangas finas).
-        GLES30.glDisable(GLES30.GL_CULL_FACE)
-
-        val runAmp = p.speedNorm.coerceIn(0f, 1.25f)
-        val stride = sin(p.animPhase)
-        val bob = abs(stride) * 0.10f * runAmp
-        val idleBreath = if (runAmp < 0.08f) sin(elapsedTime * 2.2f) * 0.012f else 0f
-        val celebrateY = sin(p.celebrateAnim * PI.toFloat()) * 0.55f
-        val kickPitch = sin(p.kickAnim * PI.toFloat()) * 14f
-        val leanForward = runAmp * 9f + p.dribbleAnim * 7f + kickPitch
-        val sideSway = stride * runAmp * 4.5f
-        val squashY = 1f - abs(stride) * 0.035f * runAmp + idleBreath +
-            sin(p.celebrateAnim * PI.toFloat()) * 0.05f
-        val squashXZ = 1f + (1f - squashY) * 0.6f
-        val yawDeg = Math.toDegrees(p.facing.toDouble()).toFloat() + p.dribbleAnim * 360f
-
-        Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, p.x, p.y + bob + celebrateY, p.z)
-        Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
-        // Inclina/balança em torno do quadril, não dos pés.
-        Matrix.translateM(modelMatrix, 0, 0f, 0.90f, 0f)
-        Matrix.rotateM(modelMatrix, 0, leanForward, 1f, 0f, 0f)
-        Matrix.rotateM(modelMatrix, 0, sideSway, 0f, 0f, 1f)
-        if (abs(p.diveAnim) > 0.01f) {
-            Matrix.rotateM(modelMatrix, 0, p.diveAnim * p.diveDir * 55f, 0f, 0f, 1f)
-        }
-        Matrix.translateM(modelMatrix, 0, 0f, -0.90f, 0f)
-        Matrix.scaleM(modelMatrix, 0, squashXZ, squashY, squashXZ)
-
-        GLES30.glUniformMatrix4fv(txModel, 1, false, modelMatrix, 0)
-        mesh.draw()
-        GLES30.glEnable(GLES30.GL_CULL_FACE)
-    }
-
-    private fun drawChibiPlayer(p: PlayerState) {
-        val sphere = sphereMesh ?: return
-        val capsule = capsuleMesh ?: return
-        val torso = torsoMesh ?: return
-        val hair = hairMesh ?: return
-        val cylinder = cylinderMesh ?: return
+    private fun drawProCharacter(p: PlayerState) {
+        val pm = proMeshes ?: return
 
         GLES30.glUseProgram(charProgram)
         GLES30.glUniformMatrix4fv(cViewProj, 1, false, viewProjMatrix, 0)
@@ -545,49 +456,51 @@ class SocietyRenderer(
 
         val isHome = p.team == Team.HOME
         val isGk = p.role == PlayerRole.GK
+        val homeKit = engine.currentHomeKit()
+        val awayClub = engine.awayClub
 
-        var jerseyR: Float; var jerseyG: Float; var jerseyB: Float
-        var accentR: Float; var accentG: Float; var accentB: Float
-        var shortsR: Float; var shortsG: Float; var shortsB: Float
-        var pattern: Int
+        val jerseyR: Float; val jerseyG: Float; val jerseyB: Float
+        val accentR: Float; val accentG: Float; val accentB: Float
+        val shortsR: Float; val shortsG: Float; val shortsB: Float
+        val trimR: Float; val trimG: Float; val trimB: Float
+        val socksR: Float; val socksG: Float; val socksB: Float
+
         when {
             isHome && isGk -> {
-                jerseyR = 0.24f; jerseyG = 0.84f; jerseyB = 0.26f
-                accentR = 0.10f; accentG = 0.42f; accentB = 0.14f
-                shortsR = 0.12f; shortsG = 0.14f; shortsB = 0.18f
-                pattern = 1
+                jerseyR = 0.24f; jerseyG = 0.84f; jerseyB = 0.28f
+                accentR = 0.08f; accentG = 0.34f; accentB = 0.12f
+                shortsR = 0.10f; shortsG = 0.12f; shortsB = 0.15f
+                trimR = 0.24f; trimG = 0.84f; trimB = 0.28f
+                socksR = 0.10f; socksG = 0.12f; socksB = 0.15f
             }
             !isHome && isGk -> {
                 jerseyR = 0.96f; jerseyG = 0.50f; jerseyB = 0.10f
-                accentR = 0.18f; accentG = 0.16f; accentB = 0.15f
-                shortsR = 0.15f; shortsG = 0.16f; shortsB = 0.20f
-                pattern = 1
+                accentR = 0.16f; accentG = 0.14f; accentB = 0.13f
+                shortsR = 0.12f; shortsG = 0.13f; shortsB = 0.16f
+                trimR = 0.96f; trimG = 0.50f; trimB = 0.10f
+                socksR = 0.12f; socksG = 0.13f; socksB = 0.16f
             }
             isHome -> {
-                jerseyR = 0.52f; jerseyG = 0.66f; jerseyB = 0.86f
-                accentR = 0.11f; accentG = 0.13f; accentB = 0.17f
-                shortsR = 0.11f; shortsG = 0.13f; shortsB = 0.17f
-                pattern = 1
+                jerseyR = homeKit.primaryR; jerseyG = homeKit.primaryG; jerseyB = homeKit.primaryB
+                accentR = homeKit.accentR; accentG = homeKit.accentG; accentB = homeKit.accentB
+                shortsR = homeKit.shortsR; shortsG = homeKit.shortsG; shortsB = homeKit.shortsB
+                trimR = homeKit.shortsTrimR; trimG = homeKit.shortsTrimG; trimB = homeKit.shortsTrimB
+                socksR = homeKit.socksR; socksG = homeKit.socksG; socksB = homeKit.socksB
             }
             else -> {
-                jerseyR = 0.80f; jerseyG = 0.14f; jerseyB = 0.19f
-                accentR = 0.96f; accentG = 0.97f; accentB = 0.98f
-                shortsR = 0.72f; shortsG = 0.13f; shortsB = 0.18f
-                pattern = 2
+                jerseyR = awayClub.jerseyR; jerseyG = awayClub.jerseyG; jerseyB = awayClub.jerseyB
+                accentR = awayClub.accentR; accentG = awayClub.accentG; accentB = awayClub.accentB
+                shortsR = awayClub.shortsR; shortsG = awayClub.shortsG; shortsB = awayClub.shortsB
+                trimR = awayClub.accentR; trimG = awayClub.accentG; trimB = awayClub.accentB
+                socksR = awayClub.shortsR; socksG = awayClub.shortsG; socksB = awayClub.shortsB
             }
-        }
-
-        if (p.isUserControlled) {
-            val custom = p.appearance
-            jerseyR = custom.kitR; jerseyG = custom.kitG; jerseyB = custom.kitB
-            accentR = custom.kitAccentR; accentG = custom.kitAccentG; accentB = custom.kitAccentB
-            shortsR = custom.shortsR; shortsG = custom.shortsG; shortsB = custom.shortsB
-            pattern = custom.kitPattern
         }
 
         val runAmp = p.speedNorm.coerceIn(0f, 1.25f)
+        val isShowcase = engine.phase == MatchPhase.CUSTOMIZE_SHOWCASE
+        val idleBreath = if (runAmp < 0.08f) sin(elapsedTime * 2.4f + p.id) * 0.012f else 0f
         val stride = sin(p.animPhase) * runAmp
-        val bob = abs(sin(p.animPhase)) * 0.09f * runAmp
+        val bob = abs(sin(p.animPhase)) * 0.085f * runAmp + idleBreath
         val leanForward = runAmp * 13f + p.dribbleAnim * 10f
         val spinExtra = p.dribbleAnim * 360f
         val diveRoll = p.diveAnim * p.diveDir * 68f
@@ -603,250 +516,174 @@ class SocietyRenderer(
             Matrix.translateM(rootMatrix, 0, 0f, -0.45f, 0f)
         }
 
-        // Torso
-        setupCharShader(jerseyR, jerseyG, jerseyB, accentR, accentG, accentB, pattern = pattern, shininess = 22f, rim = 0.42f)
+        // 1. Tailored Flared Raglan V-Neck Jersey + Left-Chest Crest & Gold Star
+        setupCharShader(jerseyR, jerseyG, jerseyB, accentR, accentG, accentB, pattern = 12, shininess = 18f, rim = 0.36f)
         System.arraycopy(rootMatrix, 0, tempMatrix, 0, 16)
-        Matrix.translateM(tempMatrix, 0, 0f, 0.94f, 0f)
+        Matrix.translateM(tempMatrix, 0, 0f, 0.96f, 0f)
         Matrix.rotateM(tempMatrix, 0, leanForward, 1f, 0f, 0f)
-        Matrix.scaleM(tempMatrix, 0, 0.54f, 0.58f, 0.48f)
-        drawMesh(torso, tempMatrix)
-        if (p.isUserControlled) {
-            drawShirtNumber(p, sphere)
-        }
+        Matrix.scaleM(tempMatrix, 0, 0.58f, 0.68f, 0.54f)
+        drawMesh(pm.jerseyTorso, tempMatrix)
 
-        // Shorts Pelvis
-        setupCharShader(shortsR, shortsG, shortsB, shininess = 16f, rim = 0.28f)
+        // 2. Tailored Shorts Pelvis
+        setupCharShader(shortsR, shortsG, shortsB, trimR, trimG, trimB, pattern = 0, shininess = 14f, rim = 0.26f)
         System.arraycopy(rootMatrix, 0, tempMatrix, 0, 16)
-        Matrix.translateM(tempMatrix, 0, 0f, 0.65f, 0f)
-        Matrix.scaleM(tempMatrix, 0, 0.25f, 0.18f, 0.20f)
-        drawMesh(sphere, tempMatrix)
+        Matrix.translateM(tempMatrix, 0, 0f, 0.60f, 0f)
+        Matrix.scaleM(tempMatrix, 0, 0.56f, 0.26f, 0.50f)
+        drawMesh(pm.shortsPelvis, tempMatrix)
 
         val app = p.appearance
         val kickSwing = sin(p.kickAnim * PI.toFloat()) * 62f
 
-        // Legs
+        // 3. Sculpted Legs: Hemmed Shorts Leg + SSS Knee + Ribbed High Sock + Pro Striped Sneaker + 3D Laces
         for (iSide in 0..1) {
             val side = if (iSide == 0) -1f else 1f
             val hipSwing = if (side > 0f && p.kickAnim > 0.01f) -kickSwing else side * stride * 42f
-            val kneeBend = (if (hipSwing > 0f) hipSwing * 0.55f else 12f * runAmp).coerceIn(0f, 52f)
+            val kneeBend = (if (hipSwing > 0f) hipSwing * 0.52f else 10f * runAmp).coerceIn(0f, 50f)
 
             System.arraycopy(rootMatrix, 0, limbMatrix, 0, 16)
-            Matrix.translateM(limbMatrix, 0, side * 0.13f, 0.62f, 0f)
+            Matrix.translateM(limbMatrix, 0, side * 0.145f, 0.60f, 0f)
             Matrix.rotateM(limbMatrix, 0, hipSwing, 1f, 0f, 0f)
 
-            setupCharShader(shortsR, shortsG, shortsB, shininess = 16f, rim = 0.25f)
+            // Shorts leg with crimson hem trim (+ left thigh mini crest on +X leg!)
+            val shortsPat = if (side > 0f) 17 else 13
+            setupCharShader(shortsR, shortsG, shortsB, trimR, trimG, trimB, pattern = shortsPat, shininess = 14f, rim = 0.25f)
             System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-            Matrix.translateM(tempMatrix, 0, 0f, -0.10f, 0f)
-            Matrix.scaleM(tempMatrix, 0, 0.21f, 0.16f, 0.21f)
-            drawMesh(capsule, tempMatrix)
+            Matrix.translateM(tempMatrix, 0, 0f, -0.11f, 0f)
+            Matrix.scaleM(tempMatrix, 0, 0.24f, 0.23f, 0.24f)
+            drawMesh(pm.shortsLeg, tempMatrix)
 
-            Matrix.translateM(limbMatrix, 0, 0f, -0.24f, 0f)
+            // Knee pivot
+            Matrix.translateM(limbMatrix, 0, 0f, -0.22f, 0f)
             Matrix.rotateM(limbMatrix, 0, kneeBend, 1f, 0f, 0f)
 
-            setupCharShader(app.skinR, app.skinG, app.skinB, shininess = 18f, rim = 0.22f)
+            // Organic knee/upper shin (SSS Skin)
+            setupCharShader(app.skinR, app.skinG, app.skinB, pattern = 15, shininess = 20f, rim = 0.22f)
             System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-            Matrix.translateM(tempMatrix, 0, 0f, -0.05f, 0f)
-            Matrix.scaleM(tempMatrix, 0, 0.15f, 0.13f, 0.15f)
-            drawMesh(capsule, tempMatrix)
+            Matrix.translateM(tempMatrix, 0, 0f, -0.055f, 0f)
+            Matrix.scaleM(tempMatrix, 0, 0.165f, 0.16f, 0.165f)
+            drawMesh(pm.legSkin, tempMatrix)
 
-            if (p.isUserControlled) {
-                setupCharShader(accentR, accentG, accentB, shininess = 18f, rim = 0.25f)
-            } else {
-                setupCharShader(0.94f, 0.96f, 0.98f, shininess = 18f, rim = 0.25f)
-            }
+            // Ribbed High Football Sock
+            setupCharShader(socksR, socksG, socksB, pattern = 0, shininess = 16f, rim = 0.26f)
             System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-            Matrix.translateM(tempMatrix, 0, 0f, -0.20f, 0f)
-            Matrix.scaleM(tempMatrix, 0, 0.145f, 0.16f, 0.145f)
-            drawMesh(capsule, tempMatrix)
+            Matrix.translateM(tempMatrix, 0, 0f, -0.195f, 0f)
+            Matrix.scaleM(tempMatrix, 0, 0.175f, 0.24f, 0.175f)
+            drawMesh(pm.ribbedSock, tempMatrix)
 
-            val shoeR = if (p.isUserControlled) p.appearance.bootR else 0.13f
-            val shoeG = if (p.isUserControlled) p.appearance.bootG else 0.15f
-            val shoeB = if (p.isUserControlled) p.appearance.bootB else 0.18f
-            setupCharShader(shoeR, shoeG, shoeB, shininess = 42f, rim = 0.38f)
+            // Pro Striped Sneaker (white midsole, white toe cap, twin diagonal white stripes, red ankle collar!)
+            setupCharShader(app.bootR, app.bootG, app.bootB, pattern = 14, shininess = 42f, rim = 0.36f)
             System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-            Matrix.translateM(tempMatrix, 0, 0f, -0.32f, 0.07f)
-            Matrix.scaleM(tempMatrix, 0, 0.105f, 0.075f, 0.175f)
-            drawMesh(sphere, tempMatrix)
+            Matrix.translateM(tempMatrix, 0, 0f, -0.305f, 0.075f)
+            Matrix.rotateM(tempMatrix, 0, side * 6f, 0f, 1f, 0f) // subtle natural outward foot stance
+            Matrix.scaleM(tempMatrix, 0, 0.205f, 0.195f, 0.215f)
+            drawMesh(pm.proSneaker, tempMatrix)
+
+            // Crisp white 3D criss-cross shoelaces + bow
+            setupCharShader(0.95f, 0.95f, 0.93f, pattern = 0, shininess = 20f, rim = 0.20f)
+            drawMesh(pm.sneakerLaces, tempMatrix)
         }
 
-        // Arms
+        // 4. Sculpted Arms: Raglan Short Sleeve + Tapered Arm + 5-Fingered Expressive Hand (or GK Glove)
         for (iSide in 0..1) {
             val side = if (iSide == 0) -1f else 1f
-            val armSwing = -side * stride * 38f + (if (p.celebrateAnim > 0.01f) -130f else 0f)
-            val armSpread = if (isGk && p.diveAnim > 0.05f) 55f else 18f
+            val armSwing = -side * stride * 38f + (if (p.celebrateAnim > 0.01f) -132f else 0f)
+            val armSpread = when {
+                isGk && p.diveAnim > 0.05f -> 58f
+                isShowcase -> 24f + sin(elapsedTime * 1.8f) * 2.0f
+                else -> 21f
+            }
 
             System.arraycopy(rootMatrix, 0, limbMatrix, 0, 16)
-            Matrix.translateM(limbMatrix, 0, side * 0.27f, 1.11f, 0f)
+            Matrix.translateM(limbMatrix, 0, side * 0.275f, 1.19f, 0f)
             Matrix.rotateM(limbMatrix, 0, leanForward * 0.6f + armSwing, 1f, 0f, 0f)
             Matrix.rotateM(limbMatrix, 0, side * armSpread, 0f, 0f, 1f)
 
-            setupCharShader(jerseyR, jerseyG, jerseyB, shininess = 22f, rim = 0.35f)
+            // Flared Raglan Sleeve (matches reference black raglan sleeves on home kit!)
+            if (isGk) {
+                setupCharShader(jerseyR, jerseyG, jerseyB, pattern = 0, shininess = 18f, rim = 0.32f)
+            } else {
+                setupCharShader(accentR, accentG, accentB, pattern = 0, shininess = 18f, rim = 0.32f)
+            }
             System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-            Matrix.translateM(tempMatrix, 0, 0f, -0.09f, 0f)
-            Matrix.scaleM(tempMatrix, 0, 0.155f, 0.14f, 0.155f)
-            drawMesh(capsule, tempMatrix)
+            Matrix.translateM(tempMatrix, 0, 0f, -0.10f, 0f)
+            Matrix.scaleM(tempMatrix, 0, 0.20f, 0.24f, 0.20f)
+            drawMesh(pm.raglanSleeve, tempMatrix)
 
-            if (isGk) setupCharShader(jerseyR, jerseyG, jerseyB, shininess = 22f, rim = 0.35f)
-            else setupCharShader(app.skinR, app.skinG, app.skinB, shininess = 18f, rim = 0.25f)
+            // Tapered Organic Forearm (SSS skin or full GK jersey sleeve)
+            if (isGk) setupCharShader(jerseyR, jerseyG, jerseyB, pattern = 0, shininess = 18f, rim = 0.30f)
+            else setupCharShader(app.skinR, app.skinG, app.skinB, pattern = 15, shininess = 20f, rim = 0.25f)
             System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-            Matrix.translateM(tempMatrix, 0, 0f, -0.25f, 0.04f)
-            Matrix.rotateM(tempMatrix, 0, -24f, 1f, 0f, 0f)
-            Matrix.scaleM(tempMatrix, 0, 0.125f, 0.15f, 0.125f)
-            drawMesh(capsule, tempMatrix)
+            Matrix.translateM(tempMatrix, 0, 0f, -0.285f, 0.025f)
+            Matrix.rotateM(tempMatrix, 0, -14f, 1f, 0f, 0f)
+            Matrix.scaleM(tempMatrix, 0, 0.155f, 0.33f, 0.155f)
+            drawMesh(pm.armLimb, tempMatrix)
 
-            if (isGk) setupCharShader(0.95f, 0.97f, 0.98f, shininess = 32f, rim = 0.4f)
-            else setupCharShader(app.skinR, app.skinG, app.skinB, shininess = 18f, rim = 0.22f)
+            // Expressive 5-Fingered Hand (or padded white GK glove)
+            if (isGk) setupCharShader(0.95f, 0.97f, 0.98f, pattern = 0, shininess = 30f, rim = 0.38f)
+            else setupCharShader(app.skinR, app.skinG, app.skinB, pattern = 15, shininess = 20f, rim = 0.24f)
             System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-            Matrix.translateM(tempMatrix, 0, 0f, -0.37f, 0.09f)
-            val gs = if (isGk) 0.105f else 0.075f
-            Matrix.scaleM(tempMatrix, 0, gs, gs, gs * 1.15f)
-            drawMesh(sphere, tempMatrix)
+            Matrix.translateM(tempMatrix, 0, 0f, -0.445f, 0.062f)
+            Matrix.rotateM(tempMatrix, 0, -10f, 1f, 0f, 0f)
+            val hs = if (isGk) 0.165f else 0.138f
+            Matrix.scaleM(tempMatrix, 0, hs, hs * 1.12f, hs)
+            drawMesh(if (isGk) pm.goalieGlove else if (side > 0f) pm.handLeft else pm.handRight, tempMatrix)
         }
 
-        // Chibi Head + Expressive Eyes + Sculpted Hair
+        // 5. Sculpted Pixar Head + Ears + Multi-Layer Glossy Eyes + Lashes + Brows + Smile + Layered Hair
         System.arraycopy(rootMatrix, 0, limbMatrix, 0, 16)
-        Matrix.translateM(limbMatrix, 0, 0f, 1.54f, 0.03f)
+        Matrix.translateM(limbMatrix, 0, 0f, 1.66f, 0.02f)
+        val headTilt = if (isShowcase) sin(elapsedTime * 1.3f) * 3.5f else 0f
         Matrix.rotateM(limbMatrix, 0, leanForward * 0.35f, 1f, 0f, 0f)
+        if (abs(headTilt) > 0.05f) {
+            Matrix.rotateM(limbMatrix, 0, headTilt, 0f, 0f, 1f)
+        }
 
-        setupCharShader(app.skinR, app.skinG, app.skinB, shininess = 20f, rim = 0.32f)
+        // Tapered Neck (SSS skin)
+        setupCharShader(app.skinR, app.skinG, app.skinB, pattern = 15, shininess = 20f, rim = 0.24f)
         System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-        Matrix.translateM(tempMatrix, 0, 0f, -0.29f, 0f)
-        Matrix.scaleM(tempMatrix, 0, 0.12f, 0.14f, 0.12f)
-        drawMesh(cylinder, tempMatrix)
+        Matrix.translateM(tempMatrix, 0, 0f, -0.34f, -0.01f)
+        Matrix.scaleM(tempMatrix, 0, 0.96f, 0.23f, 0.96f)
+        drawMesh(pm.neck, tempMatrix)
 
+        // Head transform shared across head, ears, eyes, lashes, eyebrows, and mouth
+        val headScale = 0.395f
         System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-        Matrix.scaleM(tempMatrix, 0, 0.35f, 0.37f, 0.34f)
-        drawMesh(sphere, tempMatrix)
+        Matrix.scaleM(tempMatrix, 0, headScale, headScale, headScale)
 
-        for (iSide in 0..1) {
-            val side = if (iSide == 0) -1f else 1f
-            setupCharShader(0.97f, 0.98f, 1.0f, shininess = 48f, rim = 0.1f)
-            System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-            Matrix.translateM(tempMatrix, 0, side * 0.12f, 0.02f, 0.295f)
-            Matrix.scaleM(tempMatrix, 0, 0.068f, 0.078f, 0.045f)
-            drawMesh(sphere, tempMatrix)
+        // Sculpted Head (SSS Face skin with rosy warm cheeks & button nose!)
+        setupCharShader(app.skinR, app.skinG, app.skinB, pattern = 16, shininess = 22f, rim = 0.32f)
+        drawMesh(pm.head, tempMatrix)
 
-            setupCharShader(0.08f, 0.07f, 0.09f, shininess = 72f, rim = 0.15f)
-            System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-            Matrix.translateM(tempMatrix, 0, side * 0.12f, 0.02f, 0.328f)
-            Matrix.scaleM(tempMatrix, 0, 0.042f, 0.052f, 0.03f)
-            drawMesh(sphere, tempMatrix)
-        }
+        // Sculpted Curved Ears
+        setupCharShader(app.skinR, app.skinG, app.skinB, pattern = 15, shininess = 20f, rim = 0.34f)
+        drawMesh(pm.ears, tempMatrix)
 
-        drawHair(p, sphere, capsule, hair, coneMesh)
-    }
+        // Expressive Big Pixar Eyes (porcelain sclera + radial brown iris + dual studio catchlights!)
+        setupCharShader(0.97f, 0.97f, 0.98f, pattern = 10, shininess = 90f, rim = 0.12f)
+        drawMesh(pm.eyes, tempMatrix)
 
-    private fun drawShirtNumber(p: PlayerState, sphere: GlMesh) {
-        val number = p.appearance.number.coerceIn(1, 99)
-        val digits = if (number >= 10) intArrayOf(number / 10, number % 10) else intArrayOf(number)
-        if (p.appearance.kitPattern == 3) {
-            setupCharShader(
-                p.appearance.kitAccentR, p.appearance.kitAccentG, p.appearance.kitAccentB,
-                shininess = 20f, rim = 0.2f
-            )
-        } else {
-            setupCharShader(0.97f, 0.98f, 1.0f, shininess = 20f, rim = 0.2f)
-        }
-        for (digitIndex in digits.indices) {
-            val digit = digits[digitIndex]
-            val centerX = if (digits.size == 1) 0f else if (digitIndex == 0) -0.085f else 0.085f
-            val segments = DIGIT_SEGMENTS[digit]
-            for (segment in segments.indices) {
-                if (!segments[segment]) continue
-                val horizontal = segment == 0 || segment == 3 || segment == 6
-                val segX = when (segment) {
-                    1, 2 -> 0.052f
-                    4, 5 -> -0.052f
-                    else -> 0f
-                }
-                val segY = when (segment) {
-                    0 -> 0.105f
-                    1, 5 -> 0.052f
-                    6 -> 0f
-                    2, 4 -> -0.052f
-                    else -> -0.105f
-                }
-                System.arraycopy(rootMatrix, 0, tempMatrix, 0, 16)
-                Matrix.translateM(tempMatrix, 0, centerX + segX, 1.02f + segY, -0.205f)
-                if (horizontal) {
-                    Matrix.scaleM(tempMatrix, 0, 0.052f, 0.015f, 0.012f)
-                } else {
-                    Matrix.scaleM(tempMatrix, 0, 0.015f, 0.050f, 0.012f)
-                }
-                drawMesh(sphere, tempMatrix)
-            }
-        }
-    }
+        // Curved Dark Eyelash / Upper Eyelid Arcs
+        setupCharShader(0.08f, 0.05f, 0.04f, pattern = 0, shininess = 28f, rim = 0.10f)
+        drawMesh(pm.eyeLashes, tempMatrix)
 
-    private fun drawHair(
-        p: PlayerState,
-        sphere: GlMesh,
-        capsule: GlMesh,
-        hair: GlMesh,
-        cone: GlMesh?
-    ) {
-        val app = p.appearance
-        setupCharShader(app.hairR, app.hairG, app.hairB, shininess = 38f, rim = 0.42f)
+        // Sculpted Arched Eyebrows (tinted in player hair color)
+        setupCharShader(app.hairR, app.hairG, app.hairB, pattern = 11, shininess = 32f, rim = 0.16f)
+        drawMesh(pm.eyebrows, tempMatrix)
 
-        fun part(
-            mesh: GlMesh,
-            x: Float, y: Float, z: Float,
-            sx: Float, sy: Float, sz: Float,
-            rotateX: Float = 0f,
-            rotateZ: Float = 0f
-        ) {
-            System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
-            Matrix.translateM(tempMatrix, 0, x, y, z)
-            if (rotateX != 0f) Matrix.rotateM(tempMatrix, 0, rotateX, 1f, 0f, 0f)
-            if (rotateZ != 0f) Matrix.rotateM(tempMatrix, 0, rotateZ, 0f, 0f, 1f)
-            Matrix.scaleM(tempMatrix, 0, sx, sy, sz)
-            drawMesh(mesh, tempMatrix)
-        }
+        // Warm Natural Smiling Lips
+        setupCharShader(
+            (app.skinR * 0.78f).coerceIn(0.32f, 0.85f),
+            (app.skinG * 0.56f).coerceIn(0.18f, 0.55f),
+            (app.skinB * 0.54f).coerceIn(0.16f, 0.52f),
+            pattern = 15, shininess = 28f, rim = 0.18f
+        )
+        drawMesh(pm.mouth, tempMatrix)
 
-        when (app.hairStyle) {
-            HairStyle.CLASSIC -> {
-                part(hair, 0f, 0.03f, -0.01f, 0.36f, 0.37f * app.hairVolume, 0.355f)
-            }
-            HairStyle.SPIKY -> {
-                part(hair, 0f, 0.05f, -0.01f, 0.365f, 0.40f * app.hairVolume, 0.36f)
-                if (cone != null) {
-                    for (i in -2..2) {
-                        part(
-                            cone,
-                            x = i * 0.13f,
-                            y = 0.38f - abs(i) * 0.035f,
-                            z = -0.02f,
-                            sx = 0.17f, sy = 0.36f, sz = 0.17f,
-                            rotateX = 180f,
-                            rotateZ = -i * 10f
-                        )
-                    }
-                }
-            }
-            HairStyle.CURLY -> {
-                part(hair, 0f, 0.04f, -0.02f, 0.37f, 0.38f * app.hairVolume, 0.365f)
-                for (i in 0..8) {
-                    val angle = (i / 8f) * 3.14159f
-                    val x = kotlin.math.cos(angle) * 0.30f
-                    val y = 0.18f + sin(angle) * 0.20f
-                    part(sphere, x, y, -0.03f, 0.115f, 0.115f, 0.115f)
-                }
-                part(sphere, -0.31f, 0.02f, -0.02f, 0.11f, 0.13f, 0.11f)
-                part(sphere, 0.31f, 0.02f, -0.02f, 0.11f, 0.13f, 0.11f)
-            }
-            HairStyle.MOHAWK -> {
-                part(hair, 0f, 0.10f, -0.01f, 0.15f, 0.50f * app.hairVolume, 0.37f)
-                for (i in -2..2) {
-                    part(sphere, 0f, 0.42f - abs(i) * 0.035f, i * 0.13f, 0.09f, 0.16f, 0.11f)
-                }
-            }
-            HairStyle.LONG -> {
-                part(hair, 0f, 0.04f, -0.02f, 0.375f, 0.39f * app.hairVolume, 0.37f)
-                part(capsule, 0f, -0.30f, -0.27f, 0.30f, 0.42f, 0.13f)
-                part(capsule, -0.32f, -0.24f, -0.04f, 0.11f, 0.36f, 0.13f)
-                part(capsule, 0.32f, -0.24f, -0.04f, 0.11f, 0.36f, 0.13f)
-            }
-        }
+        // Layered Sweeping Silky Hair (anisotropic highlight + custom hair volume!)
+        setupCharShader(app.hairR, app.hairG, app.hairB, pattern = 11, shininess = 42f, rim = 0.42f)
+        System.arraycopy(limbMatrix, 0, tempMatrix, 0, 16)
+        Matrix.scaleM(tempMatrix, 0, headScale * 1.01f, headScale * app.hairVolume, headScale * 1.01f)
+        drawMesh(pm.hairLayered, tempMatrix)
     }
 
     private fun drawP1FloatingMarker(p1: PlayerState) {
@@ -858,7 +695,7 @@ class SocietyRenderer(
         val bob = sin(elapsedTime * 5.0f) * 0.09f
         setupCharShader(0.24f, 0.94f, 0.32f, 0.72f, 1.0f, 0.58f, pattern = 4, rim = 0.2f)
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, p1.x, p1.y + 2.34f + bob, p1.z)
+        Matrix.translateM(modelMatrix, 0, p1.x, p1.y + 2.48f + bob, p1.z)
         Matrix.rotateM(modelMatrix, 0, elapsedTime * 85f, 0f, 1f, 0f)
         Matrix.scaleM(modelMatrix, 0, 0.38f, 0.34f, 0.38f)
         drawMesh(cone, modelMatrix)
@@ -905,12 +742,6 @@ class SocietyRenderer(
         GLES30.glUniform1f(nRipple, engine.rightNetRipple)
         net.draw()
 
-        if (engine.graphicsQuality == GraphicsQuality.LOW) {
-            GLES30.glDepthMask(true)
-            GLES30.glEnable(GLES30.GL_CULL_FACE)
-            return
-        }
-
         GLES30.glUniform1f(nRipple, 0f)
         GLES30.glUniform3f(nColor, 0.72f, 0.78f, 0.85f)
         GLES30.glUniform1f(nThick, 0.065f)
@@ -923,7 +754,7 @@ class SocietyRenderer(
         GLES30.glUniform2f(nTiling, 72f, 6.2f)
         quad.draw()
 
-        for (side in FENCE_SIDES) {
+        for (side in floatArrayOf(-1f, 1f)) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, side * 26.55f, 3.25f, 0f)
             Matrix.rotateM(modelMatrix, 0, 90f, 0f, 1f, 0f)
@@ -937,6 +768,102 @@ class SocietyRenderer(
         GLES30.glEnable(GLES30.GL_CULL_FACE)
     }
 
+    private fun drawBallTrail() {
+        val quad = quadMesh ?: return
+        val glow = engine.ball.powerGlow
+        if (glow < 0.03f) return
+
+        GLES30.glUseProgram(fxProgram)
+        GLES30.glDepthMask(false)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+        GLES30.glUniformMatrix4fv(fxViewProj, 1, false, viewProjMatrix, 0)
+        GLES30.glUniform1i(fxMode, 0)
+
+        val cap = engine.trailCapacity
+        val head = engine.trailHead
+        for (i in 0 until cap) {
+            val idx = (head - 1 - i + cap) % cap
+            val ta = engine.trailAlpha[idx]
+            if (ta <= 0.02f) continue
+            val ageNorm = i.toFloat() / cap.toFloat()
+            val alpha = ta * glow * (1f - ageNorm * 0.78f) * 0.75f
+            if (alpha <= 0.02f) continue
+
+            val tx = engine.trailX[idx]
+            val ty = engine.trailY[idx]
+            val tz = engine.trailZ[idx]
+            val size = PitchSpec.BALL_RADIUS * (2.6f - ageNorm * 1.45f) * (0.85f + glow * 0.35f)
+
+            val yawDeg = Math.toDegrees(kotlin.math.atan2((camPosX - tx).toDouble(), (camPosZ - tz).toDouble())).toFloat()
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, tx, ty, tz)
+            Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, size, size, 1f)
+            GLES30.glUniformMatrix4fv(fxModel, 1, false, modelMatrix, 0)
+
+            if (glow > 0.50f) {
+                GLES30.glUniform3f(fxColA, 1.0f, 0.96f, 0.65f)
+                GLES30.glUniform3f(fxColB, 1.0f, 0.32f, 0.04f)
+            } else {
+                GLES30.glUniform3f(fxColA, 0.92f, 0.98f, 1.0f)
+                GLES30.glUniform3f(fxColB, 0.25f, 0.78f, 1.0f)
+            }
+            GLES30.glUniform1f(fxAlpha, alpha)
+            quad.draw()
+        }
+
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glDepthMask(true)
+    }
+
+    private fun drawFxParticles() {
+        val quad = quadMesh ?: return
+        var anyActive = false
+        for (p in engine.particles) {
+            if (p.active) { anyActive = true; break }
+        }
+        if (!anyActive) return
+
+        GLES30.glUseProgram(fxProgram)
+        GLES30.glDepthMask(false)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+        GLES30.glUniformMatrix4fv(fxViewProj, 1, false, viewProjMatrix, 0)
+
+        for (p in engine.particles) {
+            if (!p.active) continue
+            val t = (p.life / p.maxLife).coerceIn(0f, 1f)
+            val invT = 1f - t
+            Matrix.setIdentityM(modelMatrix, 0)
+            if (p.isRing) {
+                val scale = p.size * (0.45f + t * 2.15f)
+                Matrix.translateM(modelMatrix, 0, p.x, 0.08f, p.z)
+                Matrix.rotateM(modelMatrix, 0, -90f, 1f, 0f, 0f)
+                Matrix.scaleM(modelMatrix, 0, scale, scale, 1f)
+                GLES30.glUniform1i(fxMode, 1)
+                GLES30.glUniform1f(fxAlpha, invT * invT * 0.85f)
+            } else {
+                val yawDeg = Math.toDegrees(kotlin.math.atan2((camPosX - p.x).toDouble(), (camPosZ - p.z).toDouble())).toFloat()
+                val scale = p.size * (0.7f + t * 0.65f)
+                Matrix.translateM(modelMatrix, 0, p.x, p.y, p.z)
+                Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+                Matrix.scaleM(modelMatrix, 0, scale, scale, 1f)
+                GLES30.glUniform1i(fxMode, 0)
+                GLES30.glUniform1f(fxAlpha, invT * 0.92f)
+            }
+            GLES30.glUniformMatrix4fv(fxModel, 1, false, modelMatrix, 0)
+            GLES30.glUniform3f(fxColA, p.r, p.g, p.b)
+            GLES30.glUniform3f(fxColB, p.r2, p.g2, p.b2)
+            quad.draw()
+        }
+
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glDepthMask(true)
+    }
+
     private fun drawFloodlightHalos() {
         val quad = quadMesh ?: return
         GLES30.glUseProgram(haloProgram)
@@ -944,16 +871,36 @@ class SocietyRenderer(
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
 
-        val halos = HALO_POSITIONS
+        val halos = arrayOf(
+            floatArrayOf(-16.5f, 13.2f, -23.8f),
+            floatArrayOf(16.5f, 13.2f, -23.8f),
+            floatArrayOf(-28.6f, 13.2f, -15.6f),
+            floatArrayOf(28.6f, 13.2f, -15.6f)
+        )
         GLES30.glUniformMatrix4fv(hViewProj, 1, false, viewProjMatrix, 0)
         GLES30.glUniform3f(hColA, 1.0f, 0.99f, 0.94f)
         GLES30.glUniform3f(hColB, 0.55f, 0.78f, 1.0f)
-        GLES30.glUniform1i(hMode, 1)
 
+        // Volumetric diagonal stadium light cone shafts (PS4 night-match atmosphere)
+        GLES30.glUniform1i(hMode, 2)
+        val beamTilts = floatArrayOf(22f, -22f, 34f, -34f)
+        for (i in halos.indices) {
+            val h = halos[i]
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, h[0], h[1] - 5.2f, h[2] + 1.8f)
+            Matrix.rotateM(modelMatrix, 0, beamTilts[i], 0f, 0f, 1f)
+            Matrix.rotateM(modelMatrix, 0, -14f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, 12.5f, 13.8f, 1f)
+            GLES30.glUniformMatrix4fv(hModel, 1, false, modelMatrix, 0)
+            quad.draw()
+        }
+
+        // Bright lamp glow halos
+        GLES30.glUniform1i(hMode, 1)
         for (h in halos) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, h[0], h[1], h[2])
-            Matrix.scaleM(modelMatrix, 0, 9.2f, 6.8f, 1f)
+            Matrix.scaleM(modelMatrix, 0, 10.6f, 7.6f, 1f)
             GLES30.glUniformMatrix4fv(hModel, 1, false, modelMatrix, 0)
             quad.draw()
         }
@@ -963,10 +910,6 @@ class SocietyRenderer(
         GLES30.glDepthMask(true)
     }
 
-    /**
-     * Combines all static smooth stadium structures & animated cheering spectators
-     * into one single GPU buffer so the entire arena draws in 1 call!
-     */
     private fun buildBatchedStadium(
         sphere: MeshBuilder.RawMesh,
         torso: MeshBuilder.RawMesh,
@@ -976,7 +919,6 @@ class SocietyRenderer(
         val batch = MeshBuilder.StaticBatchBuilder()
         val m = FloatArray(16)
 
-        // 1. Night city buildings & warm glowing windows
         val buildings = arrayOf(
             floatArrayOf(-26f, 8.5f, -31f, 7.5f, 17f, 4.5f),
             floatArrayOf(-17f, 6.0f, -33f, 8.0f, 12f, 4.5f),
@@ -1001,7 +943,6 @@ class SocietyRenderer(
             batch.add(sphere, m, 0.08f, 0.20f, 0.13f)
         }
 
-        // 2. Bleacher risers (far & left/right)
         for (tier in 0..2) {
             Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, 0f, 0.65f + tier * 0.95f, -20.0f - tier * 1.35f)
             Matrix.scaleM(m, 0, 50f, 0.9f, 1.35f)
@@ -1015,7 +956,6 @@ class SocietyRenderer(
             }
         }
 
-        // 3. Cheering rounded chibi spectators (animated in vertex shader via cheerWeight = 1f!)
         val shirts = arrayOf(
             floatArrayOf(0.48f, 0.66f, 0.88f), floatArrayOf(0.80f, 0.18f, 0.22f),
             floatArrayOf(0.92f, 0.94f, 0.96f), floatArrayOf(0.92f, 0.74f, 0.16f),
@@ -1055,7 +995,6 @@ class SocietyRenderer(
             }
         }
 
-        // 4. Perimeter advertising boards
         val boardCols = arrayOf(
             floatArrayOf(0.92f, 0.94f, 0.96f), floatArrayOf(0.95f, 0.78f, 0.14f),
             floatArrayOf(0.14f, 0.38f, 0.68f), floatArrayOf(0.78f, 0.16f, 0.20f), floatArrayOf(0.16f, 0.18f, 0.22f)
@@ -1076,7 +1015,6 @@ class SocietyRenderer(
             }
         }
 
-        // 5. Dugouts & center table
         for (dx in floatArrayOf(-8.2f, 8.2f)) {
             Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, dx, 0.62f, -18.25f); Matrix.scaleM(m, 0, 5.4f, 0.16f, 0.68f)
             batch.add(box, m, 0.56f, 0.37f, 0.20f)
@@ -1092,7 +1030,6 @@ class SocietyRenderer(
         Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, 0f, 0.55f, -18.1f); Matrix.scaleM(m, 0, 2.2f, 1.05f, 0.9f)
         batch.add(box, m, 0.14f, 0.42f, 0.78f)
 
-        // 6. Fence poles & rails
         for (i in -6..6) {
             Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, i * 4.4f, 2.8f, -17.55f); Matrix.scaleM(m, 0, 0.09f, 5.6f, 0.09f)
             batch.add(cylinder, m, 0.55f, 0.60f, 0.66f)
@@ -1110,7 +1047,6 @@ class SocietyRenderer(
             batch.add(cylinder, m, 0.55f, 0.60f, 0.66f)
         }
 
-        // 7. Floodlight towers + emissive bulbs
         val towers = arrayOf(
             floatArrayOf(-16.5f, -24.5f), floatArrayOf(16.5f, -24.5f),
             floatArrayOf(-29.0f, -16.0f), floatArrayOf(29.0f, -16.0f)
@@ -1130,7 +1066,6 @@ class SocietyRenderer(
             }
         }
 
-        // 8. Left & Right rounded cylindrical 3D goals
         val hw = PitchSpec.GOAL_HALF_WIDTH; val gh = PitchSpec.GOAL_HEIGHT; val gd = PitchSpec.GOAL_DEPTH; val pr = 0.085f
         for (goalPair in arrayOf(Pair(-PitchSpec.HALF_LENGTH, 1f), Pair(PitchSpec.HALF_LENGTH, -1f))) {
             val gx = goalPair.first; val sign = goalPair.second
@@ -1157,7 +1092,6 @@ class SocietyRenderer(
             batch.add(cylinder, m, 0.92f, 0.94f, 0.96f)
         }
 
-        // 9. Corner flags
         for (c in arrayOf(
             floatArrayOf(-PitchSpec.HALF_LENGTH, -PitchSpec.HALF_WIDTH),
             floatArrayOf(PitchSpec.HALF_LENGTH, -PitchSpec.HALF_WIDTH),
