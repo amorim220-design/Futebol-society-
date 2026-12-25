@@ -48,7 +48,7 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew assembleDebug --no-configuration-cache 2>&1 | tee build.log
+          for i in 1 2 3 4; do ./gradlew assembleDebug --no-configuration-cache 2>&1 | tee build.log && break; grep -qE 'Too Many Requests|Could not (GET|HEAD|download)' build.log || exit 1; sleep 60; done
           for i in 1 2 3 4; do ./gradlew testDebugUnitTest --continue --no-configuration-cache 2>&1 | tee test.log && break; grep -q 'Too Many Requests' test.log || exit 1; sleep 60; done
 
       - name: Gravar resultado na branch de teste
@@ -56,6 +56,7 @@ jobs:
         run: |
           mkdir -p previas; cp app/build/previas/*.png previas/ 2>/dev/null || true
           grep -E "^e: |error:|FAILED|BUILD|What went|Execution failed|> |Exception|tests completed" build.log test.log > previas/log.txt || true
+          grep -A12 'What went wrong' build.log >> previas/log.txt || true
           python3 - <<'P' >> previas/log.txt || true
           import glob,re
           for f in glob.glob('app/build/test-results/**/*.xml',recursive=True):
