@@ -1,6 +1,10 @@
 package com.example.game.gl
 
+import android.content.res.AssetManager
+import android.graphics.BitmapFactory
 import android.opengl.GLES30
+import android.opengl.GLUtils
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -8,12 +12,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Textures generated in code at startup, so the APK carries no extra image files. */
+/** Generated and loaded surface textures. */
 object SurfaceTextures {
-    const val LED_WIDTH = 1024
-    const val LED_LOOP_TEXELS = 77 * 6
-    const val LED_GOAL_TEXELS = 11 * 6
-    const val LED_ROWS = 2
 
     /**
      * Tileable grass: R = blade brightness, G = soft clumps, B = blade normal X, A = blade normal Z.
@@ -73,46 +73,28 @@ object SurfaceTextures {
         return id[0]
     }
 
-    /** Dot-matrix text for the LED boards. Row 0 is the regular loop, row 1 the goal message. */
-    fun createLedText(): Int {
-        val rowH = 8
-        val h = rowH * LED_ROWS
-        val data = ByteArray(LED_WIDTH * h)
-        fun write(row: Int, text: String) {
-            var x = 0
-            var c = 0
-            while (x + 6 <= LED_WIDTH) {
-                val glyph = GLYPHS[text[c % text.length]] ?: GLYPHS.getValue(' ')
-                for (gy in 0 until 7) {
-                    for (gx in 0 until 5) {
-                        if ((glyph[gy] shr (4 - gx)) and 1 == 1) {
-                            data[(row * rowH + gy) * LED_WIDTH + x + gx] = 255.toByte()
-                        }
-                    }
-                }
-                x += 6
-                c++
-            }
-        }
-        // The shader wraps each row at its own used length, so the scroll has no visible seam.
-        write(0, "SOCIETY 7V7 * VAI PRA CIMA! * CRAQUE DA ARENA * JOGO LIMPO * NOITE DE GALA * ")
-        write(1, "GOOOOOL! * ")
-
-        val buf = ByteBuffer.allocateDirect(data.size).order(ByteOrder.nativeOrder())
-        buf.put(data)
-        buf.position(0)
+    /** Loads an image from the assets with mipmaps. A missing file gives a neutral gray texture. */
+    fun load(assets: AssetManager, path: String): Int {
         val id = IntArray(1)
         GLES30.glGenTextures(1, id, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id[0])
-        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
-        GLES30.glTexImage2D(
-            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, LED_WIDTH, h, 0,
-            GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, buf
-        )
-        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        val bitmap = try {
+            assets.open(path).use { BitmapFactory.decodeStream(it) }
+        } catch (_: IOException) {
+            null
+        }
+        if (bitmap != null) {
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+            bitmap.recycle()
+        } else {
+            val gray = ByteBuffer.allocateDirect(4).put(byteArrayOf(110, 116, 124, -1))
+            gray.position(0)
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, 1, 1, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, gray)
+        }
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         return id[0]
     }
@@ -140,32 +122,4 @@ object SurfaceTextures {
         }
         return out
     }
-
-    /** 5x7 glyphs, one Int per row, most significant of the 5 bits on the left. */
-    private val GLYPHS: Map<Char, IntArray> = mapOf(
-        ' ' to intArrayOf(0, 0, 0, 0, 0, 0, 0),
-        '*' to intArrayOf(0, 4, 14, 31, 14, 4, 0),
-        '!' to intArrayOf(4, 4, 4, 4, 4, 0, 4),
-        '7' to intArrayOf(31, 1, 2, 4, 8, 8, 8),
-        'A' to intArrayOf(14, 17, 17, 31, 17, 17, 17),
-        'B' to intArrayOf(30, 17, 17, 30, 17, 17, 30),
-        'C' to intArrayOf(14, 17, 16, 16, 16, 17, 14),
-        'D' to intArrayOf(30, 17, 17, 17, 17, 17, 30),
-        'E' to intArrayOf(31, 16, 16, 30, 16, 16, 31),
-        'G' to intArrayOf(14, 17, 16, 23, 17, 17, 14),
-        'I' to intArrayOf(14, 4, 4, 4, 4, 4, 14),
-        'J' to intArrayOf(7, 2, 2, 2, 2, 18, 12),
-        'L' to intArrayOf(16, 16, 16, 16, 16, 16, 31),
-        'M' to intArrayOf(17, 27, 21, 21, 17, 17, 17),
-        'N' to intArrayOf(17, 25, 21, 19, 17, 17, 17),
-        'O' to intArrayOf(14, 17, 17, 17, 17, 17, 14),
-        'P' to intArrayOf(30, 17, 17, 30, 16, 16, 16),
-        'Q' to intArrayOf(14, 17, 17, 17, 21, 18, 13),
-        'R' to intArrayOf(30, 17, 17, 30, 20, 18, 17),
-        'S' to intArrayOf(15, 16, 16, 14, 1, 1, 30),
-        'T' to intArrayOf(31, 4, 4, 4, 4, 4, 4),
-        'U' to intArrayOf(17, 17, 17, 17, 17, 17, 14),
-        'V' to intArrayOf(17, 17, 17, 17, 17, 10, 4),
-        'Y' to intArrayOf(17, 17, 10, 4, 4, 4, 4)
-    )
 }

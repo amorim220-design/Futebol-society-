@@ -59,8 +59,10 @@ fun TouchControlsOverlay(
     hud: HudUiState,
     onJoystickMove: (Float, Float) -> Unit,
     onSprintChanged: (Boolean) -> Unit,
-    onPassTap: () -> Unit,
+    onPassStart: () -> Unit,
+    onPassRelease: () -> Unit,
     onDribbleTap: () -> Unit,
+    onSpecialTap: () -> Unit,
     onShootStart: () -> Unit,
     onShootRelease: () -> Unit,
     modifier: Modifier = Modifier
@@ -77,7 +79,7 @@ fun TouchControlsOverlay(
                 .align(Alignment.BottomStart)
                 .fillMaxWidth(0.46f)
                 .fillMaxHeight(0.76f)
-                .padding(bottom = 96.dp) // sits right above the minimap without overlapping it
+                .padding(bottom = 104.dp) // sits right above the minimap without overlapping it
         )
 
         // Bottom-Right 4 Translucent Glassmorphic Action Buttons (staggered diamond matching reference)
@@ -85,8 +87,38 @@ fun TouchControlsOverlay(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 10.dp)
-                .size(width = 204.dp, height = 164.dp)
+                .size(width = 282.dp, height = 178.dp)
         ) {
+            val penalty = hud.penalty
+            if (penalty != null) {
+                GlassActionButton(
+                    label = if (penalty.shooting) "CHUTE" else "DEFENDER",
+                    size = 96.dp,
+                    accentColor = if (penalty.shooting) Color(0xFFFF7A2F) else Color(0xFF5EDBFF),
+                    chargeProgress = hud.shotCharge,
+                    isSweetSpot = hud.shotSweetSpot,
+                    testTag = "btn_shoot",
+                    onPressStart = onShootStart,
+                    onPressEnd = onShootRelease,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            } else {
+
+            // Lit only when the meter is full: super shot with the ball, turbo without it.
+            if (hud.special >= 1f) {
+                GlassActionButton(
+                    label = if (hud.p1HasBall) "SUPER" else "TURBO",
+                    size = 62.dp,
+                    accentColor = Color(0xFFFFC23C),
+                    chargeProgress = 1f,
+                    isSweetSpot = true,
+                    testTag = "btn_special",
+                    onPressStart = onSpecialTap,
+                    onPressEnd = {},
+                    modifier = Modifier.align(Alignment.TopStart).offset(x = 0.dp, y = 42.dp)
+                )
+            }
+
             // Top-Left of cluster: PASSE (or PEDIR when P1 doesn't have the ball)
             val passLabel = if (hud.p1HasBall) {
                 stringResource(R.string.btn_pass)
@@ -95,15 +127,15 @@ fun TouchControlsOverlay(
             }
             GlassActionButton(
                 label = passLabel,
-                size = 64.dp,
+                size = 72.dp,
                 accentColor = if (hud.p1HasBall) Color(0xFF5AE87A) else Color(0xFF5EDBFF),
                 chargeProgress = 0f,
                 testTag = "btn_pass",
-                onPressStart = { onPassTap() },
-                onPressEnd = {},
+                onPressStart = onPassStart,
+                onPressEnd = onPassRelease,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset(x = 38.dp, y = 12.dp)
+                    .offset(x = 112.dp, y = 14.dp)
             )
 
             // Top-Right of cluster (Hero primary button): CHUTE (or DESARME when defending)
@@ -114,7 +146,7 @@ fun TouchControlsOverlay(
             }
             GlassActionButton(
                 label = shootLabel,
-                size = 74.dp,
+                size = 80.dp,
                 accentColor = if (hud.p1HasBall) Color(0xFFFF7A2F) else Color(0xFFFF4D5A),
                 chargeProgress = hud.shotCharge,
                 isSweetSpot = hud.shotSweetSpot,
@@ -129,7 +161,7 @@ fun TouchControlsOverlay(
             // Bottom-Left of cluster: CORRIDA (Hold to Sprint)
             GlassActionButton(
                 label = stringResource(R.string.btn_sprint),
-                size = 60.dp,
+                size = 70.dp,
                 accentColor = StaminaGold,
                 chargeProgress = 0f,
                 testTag = "btn_sprint",
@@ -137,13 +169,13 @@ fun TouchControlsOverlay(
                 onPressEnd = { onSprintChanged(false) },
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .offset(x = 6.dp, y = (-6).dp)
+                    .offset(x = 78.dp, y = (-2).dp)
             )
 
             // Bottom-Right of cluster: DRIBLE (Skill Move)
             GlassActionButton(
-                label = stringResource(R.string.btn_dribble),
-                size = 66.dp,
+                label = if (hud.p1HasBall) stringResource(R.string.btn_dribble) else "CARRINHO",
+                size = 78.dp,
                 accentColor = Color(0xFF9C7CFF),
                 chargeProgress = 0f,
                 testTag = "btn_dribble",
@@ -151,8 +183,9 @@ fun TouchControlsOverlay(
                 onPressEnd = {},
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = (-24).dp, y = 0.dp)
+                    .offset(x = (-34).dp, y = 0.dp)
             )
+            }
         }
     }
 }
@@ -333,7 +366,7 @@ private fun GlassActionButton(
                     colors = when {
                         isSweetSpot -> listOf(Color(0xBBFFD600), Color(0x99FF3D00))
                         pressed -> listOf(activeAccent.copy(alpha = 0.65f), activeAccent.copy(alpha = 0.35f))
-                        else -> listOf(Color(0x55FFFFFF), Color(0x45122018))
+                        else -> listOf(Color(0x8CC9D6CB), Color(0x59586B5C), Color(0x73304236))
                     }
                 ),
                 radius = r,
@@ -342,11 +375,21 @@ private fun GlassActionButton(
 
             // Outer metallic glass rim
             drawCircle(
-                color = if (pressed || isSweetSpot) activeAccent else Color(0xCCFFFFFF),
+                color = if (pressed || isSweetSpot) activeAccent else Color(0xAA16241A),
                 radius = r,
                 center = center,
                 style = Stroke(width = if (isSweetSpot) 3.2.dp.toPx() else 2.2.dp.toPx())
             )
+
+            // Curved reflection on the upper half, like polished glass.
+            if (!pressed) {
+                drawArc(
+                    brush = Brush.verticalGradient(listOf(Color(0x80FFFFFF), Color(0x00FFFFFF)), startY = center.y - r, endY = center.y),
+                    startAngle = 200f, sweepAngle = 140f, useCenter = false,
+                    topLeft = Offset(center.x - r * 0.82f, center.y - r * 0.82f), size = Size(r * 1.64f, r * 1.64f),
+                    style = Stroke(width = r * 0.13f, cap = StrokeCap.Round)
+                )
+            }
 
             // Inner soft highlight ring
             drawCircle(
@@ -380,9 +423,10 @@ private fun GlassActionButton(
             style = TextStyle(
                 fontFamily = BroadcastFontFamily,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = if (size >= 70.dp) 18.sp else 14.sp,
+                fontSize = if (label.length > 7) 15.sp else if (size >= 78.dp) 21.sp else 18.sp,
                 letterSpacing = 0.8.sp,
-                color = if (isSweetSpot) Color(0xFF211000) else Color.White
+                color = if (isSweetSpot) Color(0xFF211000) else Color.White,
+                shadow = if (isSweetSpot) null else androidx.compose.ui.graphics.Shadow(Color(0xB3000000), Offset(1f, 2f), 4f)
             )
         )
     }

@@ -120,9 +120,9 @@ fun PlayerCustomizeScreen(
             // Floating player identity tag + 360° turntable hint under the live 3D athlete
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(CardShape)
                     .background(Color(0xBB0A192D))
-                    .border(1.2.dp, TurfBright.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                    .border(1.2.dp, TurfBright.copy(alpha = 0.8f), CardShape)
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 Column {
@@ -149,9 +149,9 @@ fun PlayerCustomizeScreen(
                 .align(Alignment.CenterEnd)
                 .fillMaxWidth(0.52f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(PanelShape)
                 .background(Brush.verticalGradient(listOf(Color(0xEA123257), Color(0xF009182B))))
-                .border(1.4.dp, BroadcastCyanBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                .border(1.4.dp, BroadcastCyanBorder.copy(alpha = 0.7f), PanelShape)
                 .padding(14.dp)
         ) {
             Column(
@@ -213,6 +213,7 @@ fun PlayerCustomizeScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         PlayerPosition.entries.forEach { pos ->
                             FilterChip(
+                                shape = ChipShape,
                                 selected = profile.position == pos,
                                 onClick = { onUpdateProfile { it.copy(position = pos) } },
                                 label = { Text(pos.code, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
@@ -249,6 +250,7 @@ fun PlayerCustomizeScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     AppearancePresets.hairStyleVolumes.forEachIndexed { idx, (_, styleName) ->
                         FilterChip(
+                            shape = ChipShape,
                             selected = profile.hairStyleIdx == idx,
                             onClick = { onUpdateProfile { it.copy(hairStyleIdx = idx) } },
                             label = { Text(styleName, style = MaterialTheme.typography.labelSmall) },
@@ -275,6 +277,7 @@ fun PlayerCustomizeScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     AppearancePresets.homeKits.forEachIndexed { idx, kit ->
                         FilterChip(
+                            shape = ChipShape,
                             selected = profile.homeKitIdx == idx,
                             onClick = { onUpdateProfile { it.copy(homeKitIdx = idx) } },
                             label = { Text(kit.name, style = MaterialTheme.typography.labelSmall) },
@@ -289,6 +292,7 @@ fun PlayerCustomizeScreen(
             }
 
             Button(
+                shape = CardShape,
                 onClick = onBack,
                 colors = ButtonDefaults.buttonColors(containerColor = TurfBright, contentColor = Color(0xFF042208)),
                 modifier = Modifier
@@ -362,16 +366,16 @@ fun PlayerEvolutionScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xC0060E1A))
+            .background(Color(0x99060E1A))
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(PanelShape)
                 .background(Brush.verticalGradient(listOf(BroadcastBlueMid.copy(alpha = 0.95f), BroadcastBlueDark.copy(alpha = 0.97f))))
-                .border(1.5.dp, BroadcastCyanBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                .border(1.5.dp, BroadcastCyanBorder.copy(alpha = 0.7f), PanelShape)
                 .padding(14.dp)
         ) {
             // Header
@@ -394,9 +398,9 @@ fun PlayerEvolutionScreen(
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CardShape)
                         .background(if (profile.skillPoints > 0) StaminaGold else Color(0x660A192D))
-                        .border(1.2.dp, StaminaGold, RoundedCornerShape(10.dp))
+                        .border(1.2.dp, StaminaGold, CardShape)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
@@ -421,9 +425,9 @@ fun PlayerEvolutionScreen(
                     modifier = Modifier
                         .weight(0.36f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CardShape)
                         .background(Color(0x88081628))
-                        .border(1.dp, BroadcastCyanBorder.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                        .border(1.dp, BroadcastCyanBorder.copy(alpha = 0.4f), CardShape)
                         .padding(12.dp)
                 ) {
                     ChibiPortraitAvatar(
@@ -530,7 +534,7 @@ private fun AttributeRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CardShape)
             .background(Color(0x7709182B))
             .padding(horizontal = 12.dp, vertical = 4.dp)
     ) {

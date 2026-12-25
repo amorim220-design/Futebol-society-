@@ -3,6 +3,7 @@ package com.example.game.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -57,6 +58,12 @@ class PlayerProfileRepository(private val context: Context) {
         val CUP_STAGE = intPreferencesKey("cup_stage")
         val CUP_RIVALS = stringPreferencesKey("cup_rivals")
         val CUP_SCORES = stringPreferencesKey("cup_scores")
+        val LEAGUE = stringPreferencesKey("league_season")
+        val LEAGUE_TITLES = intPreferencesKey("league_titles")
+        val BEST_TIME_ATTACK = intPreferencesKey("best_time_attack")
+        val SHOOTOUTS_WON = intPreferencesKey("shootouts_won")
+        val SOUND_ON = booleanPreferencesKey("sound_on")
+        val MUSIC_ON = booleanPreferencesKey("music_on")
     }
 
     private fun parseIntList(raw: String?): List<Int> =
@@ -102,7 +109,13 @@ class PlayerProfileRepository(private val context: Context) {
             activeTournamentId = p[Keys.ACTIVE_TOURNAMENT] ?: 0,
             cupStage = p[Keys.CUP_STAGE] ?: 0,
             cupRivalIds = rivals,
-            cupHistoryScores = scores
+            cupHistoryScores = scores,
+            leagueData = p[Keys.LEAGUE] ?: "",
+            leagueTitles = p[Keys.LEAGUE_TITLES] ?: 0,
+            bestTimeAttack = p[Keys.BEST_TIME_ATTACK] ?: 0,
+            shootoutsWon = p[Keys.SHOOTOUTS_WON] ?: 0,
+            soundOn = p[Keys.SOUND_ON] ?: true,
+            musicOn = p[Keys.MUSIC_ON] ?: true
         )
     }
 
@@ -143,6 +156,12 @@ class PlayerProfileRepository(private val context: Context) {
             p[Keys.CUP_STAGE] = profile.cupStage
             p[Keys.CUP_RIVALS] = profile.cupRivalIds.joinToString(",")
             p[Keys.CUP_SCORES] = profile.cupHistoryScores.joinToString("|")
+            p[Keys.LEAGUE] = profile.leagueData
+            p[Keys.LEAGUE_TITLES] = profile.leagueTitles
+            p[Keys.BEST_TIME_ATTACK] = profile.bestTimeAttack
+            p[Keys.SHOOTOUTS_WON] = profile.shootoutsWon
+            p[Keys.SOUND_ON] = profile.soundOn
+            p[Keys.MUSIC_ON] = profile.musicOn
         }
     }
 }
