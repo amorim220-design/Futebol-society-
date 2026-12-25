@@ -49,7 +49,7 @@ jobs:
           chmod +x gradlew
           set -o pipefail
           ./gradlew assembleDebug --no-configuration-cache 2>&1 | tee build.log
-          ./gradlew testDebugUnitTest --continue --no-configuration-cache 2>&1 | tee test.log
+          for i in 1 2 3 4; do ./gradlew testDebugUnitTest --continue --no-configuration-cache 2>&1 | tee test.log && break; grep -q 'Too Many Requests' test.log || exit 1; sleep 60; done
 
       - name: Gravar resultado na branch de teste
         if: always()
