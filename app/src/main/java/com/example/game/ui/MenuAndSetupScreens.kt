@@ -274,7 +274,7 @@ fun ChampionshipBracketScreen(
                 val statusMsg = when (profile.cupStage) {
                     3 -> stringResource(R.string.cup_champion_banner)
                     -1 -> stringResource(R.string.cup_eliminated_banner)
-                    else -> "${activeTournament.subtitle} • Empates vão ao GOL DE OURO!"
+                    else -> "Empatou? Decide no gol de ouro"
                 }
                 Text(
                     text = statusMsg,

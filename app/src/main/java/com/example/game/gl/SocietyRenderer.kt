@@ -1035,8 +1035,8 @@ class SocietyRenderer(
 
         val sitter = PlayerState(0, Team.HOME, PlayerRole.ATK, true, 0f, 0f, look)
         sitter.facing = -0.16f
-        Matrix.perspectiveM(projMatrix, 0, 24f, 1f, 0.1f, 50f)
-        Matrix.setLookAtM(viewMatrix, 0, 0f, 2.42f, 4.35f, 0f, 2.24f, 0f, 0f, 1f, 0f)
+        Matrix.perspectiveM(projMatrix, 0, 17.5f, 1f, 0.1f, 50f)
+        Matrix.setLookAtM(viewMatrix, 0, 0f, 2.42f, 4.35f, 0f, 2.27f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(tempMatrix, 0, projMatrix, 0, viewMatrix, 0)
         // A matrix that throws every point outside the shadow map leaves the face fully lit.
         Matrix.setIdentityM(modelMatrix, 0)

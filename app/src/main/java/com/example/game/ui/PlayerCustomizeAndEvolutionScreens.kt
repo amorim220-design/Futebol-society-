@@ -536,7 +536,7 @@ private fun AttributeRow(
             .fillMaxWidth()
             .clip(CardShape)
             .background(Color(0x7709182B))
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 2.dp)
     ) {
         Text(
             text = label,
@@ -573,6 +573,7 @@ private fun AttributeRow(
             enabled = canUpgrade,
             modifier = Modifier
                 .testTag(tag)
+                .size(42.dp)
                 .background(if (canUpgrade) TurfBright else Color(0x33FFFFFF), CircleShape)
         ) {
             Icon(

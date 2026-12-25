@@ -124,7 +124,7 @@ fun MainMenuOverlay(
                         "mode_penalty_card", onStartPenalties, Modifier.weight(1f), badge = "${profile.shootoutsWon} V"
                     )
                     ModeCard(
-                        "CONTRA O RELÓGIO", "Gol vale +15 s", Icons.Filled.Timer, Color(0xFFC08BFF),
+                        "RELÓGIO", "Cada gol vale +15 s", Icons.Filled.Timer, Color(0xFFC08BFF),
                         "mode_time_card", onStartTimeAttack, Modifier.weight(1f), badge = "REC ${profile.bestTimeAttack}"
                     )
                 }

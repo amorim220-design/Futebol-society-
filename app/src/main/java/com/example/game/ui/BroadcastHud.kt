@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +74,7 @@ import com.example.ui.theme.BroadcastFontFamily
 import com.example.ui.theme.ScoreRed
 import com.example.ui.theme.StaminaGold
 import com.example.ui.theme.TurfBright
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
@@ -145,7 +147,7 @@ fun BroadcastHudOverlay(
             visible = callout.isNotEmpty() && hud.shotFeedbackTimer <= 0f,
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(if (hud.penalty != null) Alignment.BottomCenter else Alignment.TopCenter)
-                .windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 60.dp, bottom = 20.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 60.dp, bottom = 4.dp)
         ) {
             val small = hud.penalty?.canAct == true
             Text(
@@ -247,7 +249,7 @@ fun BroadcastHudOverlay(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                PlayerOneCard(profile, hud)
+                if (hud.gameMode != GameMode.PENALTIES) PlayerOneCard(profile, hud)
 
                 AnimatedVisibility(visible = hud.assistToastActive, enter = fadeIn(), exit = fadeOut()) {
                     Box(
@@ -465,8 +467,11 @@ fun ClubShieldBadge(
         }
         clipPath(shield) {
             drawRect(Brush.verticalGradient(listOf(primary, primary.copy(red = primary.red * 0.72f, green = primary.green * 0.72f, blue = primary.blue * 0.72f))))
-            for (i in 0..2) drawRect(accent, Offset(w * (0.20f + i * 0.24f), h * 0.36f), Size(w * 0.12f, h))
-            drawRect(accent, Offset(0f, h * 0.30f), Size(w, h * 0.07f))
+            // Clubs whose two colors are alike get white stripes so the crest stays readable.
+            val gap = kotlin.math.abs(primary.red - accent.red) + kotlin.math.abs(primary.green - accent.green) + kotlin.math.abs(primary.blue - accent.blue)
+            val stripe = if (gap < 0.45f) Color(0xFFF4F6F8) else accent
+            for (i in 0..2) drawRect(stripe, Offset(w * (0.20f + i * 0.24f), h * 0.36f), Size(w * 0.12f, h))
+            drawRect(stripe, Offset(0f, h * 0.30f), Size(w, h * 0.07f))
             drawCircle(Color.White, w * 0.095f, Offset(w * 0.5f, h * 0.185f))
         }
         drawPath(shield, color = Color(0xFFF2F6FA), style = Stroke(width = w * 0.065f))
@@ -594,12 +599,17 @@ fun ChibiPortraitAvatar(
 
 @Composable
 private fun RuleHintCard(penalties: Boolean, onClick: () -> Unit) {
+    // Tips leave on their own once there was time to read them.
+    LaunchedEffect(Unit) {
+        delay(9000)
+        onClick()
+    }
     val tips = if (penalties) listOf("DIRECIONAL: MIRA", "SEGURE E SOLTE NA FAIXA DOURADA", "NA DEFESA: ESCOLHA O LADO E TOQUE")
     else listOf("VOCÊ CONTROLA SÓ O SEU JOGADOR", "SEGURE PASSE PARA LANÇAR A BOLA", "DRIBLE MUDA COM A DIREÇÃO", "SEM A BOLA, DRIBLE VIRA CARRINHO")
     Column(
         Modifier
             .testTag("rule_hint_card")
-            .width(262.dp)
+            .width(248.dp)
             .clip(CardShape)
             .background(Color(0xD80C2440))
             .border(1.2.dp, Color(0xFF3F86C6), CardShape)
