@@ -2,18 +2,16 @@ package com.example.preview
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.example.game.engine.*
 import com.example.game.ui.*
 import com.example.ui.theme.SocietyTheme
@@ -29,7 +27,7 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w832dp-h374dp-land-xhdpi")
 class ScreenshotTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private fun load(name: String) = BitmapFactory.decodeStream(javaClass.getResourceAsStream("/preview/$name")!!).asImageBitmap()
 
@@ -45,8 +43,12 @@ class ScreenshotTest {
             }
         }
         rule.mainClock.advanceTimeBy(1500)
+        rule.waitForIdle()
+        val view = rule.activity.window.decorView
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread { view.draw(android.graphics.Canvas(bitmap)) }
         val out = File("build/previas").apply { mkdirs() }
-        File(out, "$name.png").outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 90, it) }
+        File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 90, it) }
     }
 
     private val season = LeagueSeason.new().playRound(-1, 3, 1, kotlin.random.Random(2)).playRound(-1, 1, 1, kotlin.random.Random(3))
