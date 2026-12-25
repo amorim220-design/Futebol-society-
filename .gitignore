@@ -19,3 +19,4 @@ debug.keystore
 .android-preview/
 *.jks
 *.keystore
+__pycache__/

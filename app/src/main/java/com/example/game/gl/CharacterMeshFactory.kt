@@ -543,7 +543,7 @@ object CharacterMeshFactory {
                 val cx = cos(th)
                 val cz = sin(th)
                 // Open nicely around the face (+Z), dip lower on back & temples
-                val faceOpen = (cz + 0.18f).coerceAtLeast(0f) * v * 0.46f
+                val faceOpen = (cz + 0.10f).coerceAtLeast(0f) * v * 0.92f
                 val earNotch = exp(-(((abs(cx) - 0.92f) / 0.25f).pow(2)).toDouble()).toFloat() *
                         (1f - abs(cz) * 1.4f).coerceAtLeast(0f) * v * 0.14f
                 val effPhi = (phi - faceOpen - earNotch).coerceAtLeast(0f)

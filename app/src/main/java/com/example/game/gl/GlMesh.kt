@@ -98,7 +98,9 @@ class GlMesh(
  */
 class StaticColorMesh(
     vertices: FloatArray,
-    indices: IntArray
+    indices: IntArray,
+    /** Indices that must always be drawn; the rest is optional detail placed at the end. */
+    private val essentialCount: Int = indices.size
 ) {
     private val vaoId: Int
     private val vboId: Int
@@ -152,9 +154,9 @@ class StaticColorMesh(
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
     }
 
-    fun draw() {
+    fun draw(essentialOnly: Boolean = false) {
         GLES30.glBindVertexArray(vaoId)
-        GLES30.glDrawElements(GLES30.GL_TRIANGLES, indexCount, GLES30.GL_UNSIGNED_INT, 0)
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, if (essentialOnly) essentialCount else indexCount, GLES30.GL_UNSIGNED_INT, 0)
         GLES30.glBindVertexArray(0)
     }
 

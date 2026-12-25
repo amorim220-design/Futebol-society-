@@ -13,6 +13,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -77,9 +78,11 @@ fun SocietyGameScreen(
     val lastReward by viewModel.lastReward.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val appContext = LocalContext.current.applicationContext
     val renderer = remember(viewModel) {
         SocietyRenderer(
             engine = viewModel.engine,
+            assets = appContext.assets,
             onHudSnapshot = { snapshot -> viewModel.publishHud(snapshot) }
         )
     }

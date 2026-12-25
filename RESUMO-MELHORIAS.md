@@ -1,3 +1,34 @@
+# Society 7v7 — versão 1.3 (gráficos novos)
+
+## O que mudou no visual
+- **Jogador novo**: o modelo `.glb` enviado agora é usado pelos 14 jogadores, com esqueleto de
+  10 ossos (corre, dobra joelho e cotovelo, chuta, mergulha e comemora). Uniforme, pele, cabelo e
+  chuteira mudam de cor por jogador; goleiro usa luvas; número nas costas.
+- **Luz**: cena em HDR, sombras reais, brilho dos refletores (bloom), tom de cinema e
+  suavização de serrilhado (MSAA 4x).
+- **Estádio**: arquibancada cheia com as cores dos dois times, painéis de LED animados
+  ("GOOOOOL!" no gol), palmeiras, prédios iluminados e torres de refletor.
+- **Gramado**: textura de grama com corte xadrez, desgaste perto do gol e grama em 3D no close.
+- **Qualidade automática**: se o quadro passar de 22 ms por alguns segundos, o jogo desce de Alta
+  para Média e depois Baixa. Não existe opção manual desse ajuste no menu.
+
+## Consertos de compilação
+- DataStore ligado em `app/build.gradle.kts`.
+- Removidos arquivos da v1.2 que não combinavam com a carreira nova: `MenuScreens.kt`,
+  `engine/PlayerProfile.kt`, `ProfileStore.kt`, `PlayerProfileTest.kt` e `GlbModel.kt`.
+- Teste novo: `CareerProfileTest.kt`.
+
+## Para trocar o modelo do jogador
+`python3 tools/preparar_jogador.py modelo.glb` gera os três arquivos em `app/src/main/assets/models`.
+As medidas do esqueleto valem para este personagem; outro corpo pede ajuste no script e em `PlayerModel.kt`.
+
+## Verificação
+Motor, shaders e renderizador rodaram fora do celular, em OpenGL ES por software. O APK não foi
+compilado e o desempenho em aparelho real não foi medido.
+
+---
+*Abaixo, o histórico da versão 1.2. Parte dele não vale mais.*
+
 # Society 7v7 — resumo das melhorias (versão 1.2)
 
 Pedido do Johnny: melhorar a qualidade do jogo, colocar menus, escolher a aparência
