@@ -1,0 +1,86 @@
+build.log:> Task :app:preBuild UP-TO-DATE
+build.log:> Task :app:preDebugBuild UP-TO-DATE
+build.log:> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+build.log:> Task :app:generateDebugBuildConfig
+build.log:> Task :app:generateDebugResources
+build.log:> Task :app:processDebugGoogleServices
+build.log:> Task :app:packageDebugResources
+build.log:> Task :app:processDebugNavigationResources
+build.log:> Task :app:generateDebugAssets UP-TO-DATE
+build.log:> Task :app:javaPreCompileDebug
+build.log:> Task :app:parseDebugLocalResources
+build.log:> Task :app:mergeDebugAssets
+build.log:> Task :app:generateDebugRFile
+build.log:> Task :app:compressDebugAssets
+build.log:> Task :app:checkDebugDuplicateClasses
+build.log:> Task :app:kspDebugKotlin
+build.log:> Task :app:desugarDebugFileDependencies
+build.log:> Task :app:compileDebugKotlin
+build.log:> Task :app:mergeExtDexDebug
+build.log:> Task :app:compileDebugKotlin
+build.log:> Task :app:compileDebugJavaWithJavac
+build.log:> Task :app:processDebugJavaRes
+build.log:> Task :app:mergeLibDexDebug
+build.log:> Task :app:mapDebugSourceSetPaths
+build.log:> Task :app:checkDebugAarMetadata
+build.log:> Task :app:compileDebugNavigationResources
+build.log:> Task :app:mergeDebugJavaResource
+build.log:> Task :app:createDebugCompatibleScreenManifests
+build.log:> Task :app:extractDeepLinksDebug
+build.log:> Task :app:mergeDebugResources
+build.log:> Task :app:processDebugMainManifest
+build.log:> Task :app:processDebugManifest
+build.log:> Task :app:mergeDebugJniLibFolders
+build.log:> Task :app:processDebugManifestForPackage
+build.log:> Task :app:mergeDebugNativeLibs
+build.log:> Task :app:validateSigningDebug
+build.log:> Task :app:writeDebugAppMetadata
+build.log:> Task :app:stripDebugDebugSymbols
+build.log:> Task :app:writeDebugSigningConfigVersions
+build.log:> Task :app:processDebugResources
+build.log:> Task :app:dexBuilderDebug
+build.log:> Task :app:mergeProjectDexDebug
+build.log:> Task :app:packageDebug
+build.log:> Task :app:createDebugApkListingFileRedirect
+build.log:> Task :app:assembleDebug
+build.log:BUILD SUCCESSFUL in 2m 32s
+test.log:> Task :app:preBuild UP-TO-DATE
+test.log:> Task :app:preDebugBuild UP-TO-DATE
+test.log:> Task :app:generateDebugBuildConfig UP-TO-DATE
+test.log:> Task :app:generateDebugResources UP-TO-DATE
+test.log:> Task :app:processDebugGoogleServices UP-TO-DATE
+test.log:> Task :app:packageDebugResources UP-TO-DATE
+test.log:> Task :app:processDebugNavigationResources UP-TO-DATE
+test.log:> Task :app:parseDebugLocalResources UP-TO-DATE
+test.log:> Task :app:generateDebugRFile UP-TO-DATE
+test.log:> Task :app:kspDebugKotlin UP-TO-DATE
+test.log:> Task :app:compileDebugKotlin UP-TO-DATE
+test.log:> Task :app:javaPreCompileDebug UP-TO-DATE
+test.log:> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+test.log:> Task :app:checkDebugAarMetadata UP-TO-DATE
+test.log:> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+test.log:> Task :app:compileDebugNavigationResources UP-TO-DATE
+test.log:> Task :app:mergeDebugResources UP-TO-DATE
+test.log:> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+test.log:> Task :app:extractDeepLinksDebug UP-TO-DATE
+test.log:> Task :app:processDebugMainManifest UP-TO-DATE
+test.log:> Task :app:processDebugManifest UP-TO-DATE
+test.log:> Task :app:processDebugManifestForPackage UP-TO-DATE
+test.log:> Task :app:processDebugResources UP-TO-DATE
+test.log:> Task :app:preDebugUnitTestBuild UP-TO-DATE
+test.log:> Task :app:javaPreCompileDebugUnitTest FROM-CACHE
+test.log:> Task :app:generateDebugAssets UP-TO-DATE
+test.log:> Task :app:mergeDebugAssets UP-TO-DATE
+test.log:> Task :app:bundleDebugClassesToCompileJar
+test.log:> Task :app:bundleDebugClassesToRuntimeJar
+test.log:> Task :app:packageDebugUnitTestForUnitTest
+test.log:> Task :app:kspDebugUnitTestKotlin
+test.log:> Task :app:processDebugUnitTestManifest
+test.log:> Task :app:processDebugJavaRes UP-TO-DATE
+test.log:> Task :app:generateDebugUnitTestConfig
+test.log:> Task :app:compileDebugUnitTestKotlin
+test.log:w: file:///home/runner/work/Futebol-society-/Futebol-society-/app/src/test/java/com/example/preview/ScreenshotTest.kt:30:26 'fun <reified A : ComponentActivity> createAndroidComposeRule(effectContext: CoroutineContext = ...): AndroidComposeTestRule<ActivityScenarioRule<A>, A>' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createAndroidComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+test.log:> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+test.log:> Task :app:processDebugUnitTestJavaRes
+test.log:> Task :app:testDebugUnitTest
+test.log:BUILD SUCCESSFUL in 30s
