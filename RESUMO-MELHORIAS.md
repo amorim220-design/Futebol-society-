@@ -1,3 +1,35 @@
+# Society 7v7 — versão 1.4
+
+## Visual
+- Câmera de TV mais próxima, jogadores maiores e gol proporcional.
+- Arena society: alambrado sobre mureta, arquibancadas de concreto com torcida sentada, bancos de
+  reservas, sede, árvores, postes e placas de patrocinadores **fictícios** (`tools/gerar_placas.py`).
+- Goleiro de uniforme inteiro e luvas; poses de carrinho, queda e defesa; retrato do jogador em 3D no HUD.
+- Interface refeita: placar inclinado, cartão do jogador, radar, botões de vidro, menus e fim de jogo.
+
+## Jogabilidade
+- **PASSE**: toque curto passa no pé; segurar lança a bola pelo alto.
+- **DRIBLE** muda com o direcional: pedalada (frente), elástico (lado), giro (trás), chapéu (parado, com marcador perto).
+- Sem a bola, DRIBLE vira **CARRINHO**.
+- **ESPECIAL**: a barra enche com boas jogadas; com a bola solta um superchute, sem ela dá turbo de 5 s.
+- Rivais marcam, desviam, dão carrinho e chutam; goleiros refeitos (reagem, saltam, espalmam).
+  Antes desta versão, o rival não fazia nenhum gol em simulação.
+
+## Modos
+- **Liga**: 8 clubes, 7 rodadas, tabela salva. **Pênaltis**: bater e defender. **Relógio**: 60 s, gol soma 15 s.
+- Sair de um jogo oficial (copa ou liga) vale derrota por 3 a 0.
+
+## Som
+- Mixer novo: os sons tocam juntos, sem fila. Torcida com vozes, grito de gol, apito, efeitos e samba original no menu.
+
+## Verificação
+- Partidas simuladas em todos os modos e dificuldades, testes de liga e pênaltis, telas renderizadas no build.
+- Não testado em aparelho: desempenho, sensação dos controles e o som ouvido por uma pessoa.
+
+Fontes Barlow Condensed e Outfit: licença SIL Open Font License 1.1.
+
+---
+
 # Society 7v7 — versão 1.3 (gráficos novos)
 
 ## O que mudou no visual

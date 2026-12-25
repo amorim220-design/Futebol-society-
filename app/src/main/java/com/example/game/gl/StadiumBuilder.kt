@@ -9,8 +9,8 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * Builds the night arena: raked stands with a dense crowd, LED boards, floodlight towers,
- * palm trees and a lit skyline. Everything static ends up in very few draw calls.
+ * Builds the neighborhood society arena at night: concrete stands with a seated crowd, wire
+ * fences on low walls, team shelters, printed boards, leafy trees and dim city blocks.
  *
  * Vertex color convention: r <= -2 means "away club shirt" and -2 < r < 0 means "home club
  * shirt"; in both cases g holds a brightness factor. The shader replaces it with the kit color.
@@ -21,11 +21,14 @@ object StadiumBuilder {
 
     /** Lamp head centers; the renderer places glows and beams on the same spots. */
     val towers = arrayOf(
-        floatArrayOf(-31.5f, 11.2f, -23.5f),
-        floatArrayOf(31.5f, 11.2f, -23.5f),
-        floatArrayOf(-38.5f, 13.0f, 12.0f),
-        floatArrayOf(38.5f, 13.0f, 12.0f)
+        floatArrayOf(-15.0f, 11.6f, -23.0f),
+        floatArrayOf(15.0f, 11.6f, -23.0f),
+        floatArrayOf(-41.0f, 13.0f, 8.0f),
+        floatArrayOf(41.0f, 13.0f, 8.0f)
     )
+
+    private const val WALL_Z = -18.1f
+    private const val WALL_X = 27.6f
 
     private class Batch {
         val v = FloatList(900_000)
@@ -122,94 +125,242 @@ object StadiumBuilder {
     fun buildArena(crowdDensity: Float): StaticColorMesh {
         val b = Batch()
         val cyl = MeshBuilder.createCylinderRaw(slices = 10)
-        val ball = MeshBuilder.createSphereRaw(stacks = 6, slices = 9)
-        stands(b, crowdDensity)
-        benchesAndFence(b, cyl)
-        floodlights(b, cyl, ball)
-        palms(b)
+        wallsAndFence(b, cyl)
+        farStands(b, crowdDensity)
+        sideStands(b, crowdDensity)
+        clubhouse(b)
+        shelters(b, cyl)
+        floodlights(b, cyl)
+        trees(b)
         skyline(b)
         return b.build()
     }
 
-    private fun stands(b: Batch, density: Float) {
-        val rnd = Random(13)
-        val concrete = floatArrayOf(0.30f, 0.33f, 0.38f)
-        val rows = 9
-        fun row(i: Int, back: Boolean, side: Float) {
-            val top = 1.15f + i * 0.62f
-            val off = i * 0.98f
-            val half = if (back) 27.0f else 15.8f
-            val shade = 0.85f + (i % 2) * 0.12f
-            if (back) b.mesh(hardBox, at(0f, top * 0.5f, -20.0f - off, half * 2f, top, 1.0f), concrete[0] * shade, concrete[1] * shade, concrete[2] * shade)
-            else b.mesh(hardBox, at(side * (28.6f + off), top * 0.5f, 0f, 1.0f, top, half * 2f), concrete[0] * shade, concrete[1] * shade, concrete[2] * shade)
+    private fun box(b: Batch, x: Float, y: Float, z: Float, sx: Float, sy: Float, sz: Float, c: FloatArray, mat: Float = 0f) =
+        b.mesh(hardBox, at(x, y, z, sx, sy, sz), c[0], c[1], c[2], 0f, mat)
 
-            var s = -half + 0.5f
-            while (s < half - 0.3f) {
-                // Stairways break the stand into sectors.
-                val sector = ((s + half) % 9.0f)
-                if (sector > 0.95f) {
-                    val home = if (back) s < 0f else side < 0f
-                    seatAndFan(b, rnd, density, if (back) s else side * (28.6f + off), top, if (back) -20.0f - off else s, back, side, home)
-                }
-                s += 0.62f
-            }
-        }
-        for (i in 0 until rows) {
-            row(i, true, 0f)
-            if (i < rows - 2) { row(i, false, -1f); row(i, false, 1f) }
-        }
-        // Back walls and handrails close the top of each stand.
-        b.mesh(hardBox, at(0f, 3.9f, -29.1f, 54.6f, 7.8f, 0.35f), 0.17f, 0.20f, 0.26f)
-        b.mesh(hardBox, at(0f, 7.86f, -29.05f, 54.6f, 0.12f, 0.5f), 0.55f, 0.75f, 0.95f, 0f, MAT_LAMP)
-        for (side in floatArrayOf(-1f, 1f)) {
-            b.mesh(hardBox, at(side * 35.9f, 3.2f, 0f, 0.35f, 6.4f, 32.2f), 0.17f, 0.20f, 0.26f)
-            b.mesh(hardBox, at(side * 35.85f, 6.46f, 0f, 0.5f, 0.12f, 32.2f), 0.55f, 0.75f, 0.95f, 0f, MAT_LAMP)
+    private val concrete = floatArrayOf(0.50f, 0.52f, 0.54f)
+    private val concreteDark = floatArrayOf(0.36f, 0.38f, 0.41f)
+    private val paintedBlue = floatArrayOf(0.25f, 0.34f, 0.46f)
+    private val steel = floatArrayOf(0.40f, 0.44f, 0.48f)
+    private val wood = floatArrayOf(0.58f, 0.36f, 0.20f)
+
+    private fun wallsAndFence(b: Batch, cyl: MeshBuilder.RawMesh) {
+        box(b, 0f, 0.62f, WALL_Z - 0.2f, WALL_X * 2f + 0.8f, 1.24f, 0.4f, concrete)
+        for (s in floatArrayOf(-1f, 1f)) box(b, s * (WALL_X + 0.2f), 0.62f, 0.6f, 0.4f, 1.24f, 37.4f, concrete)
+        fun post(x: Float, z: Float) = b.mesh(cyl, at(x, 3.7f, z, 0.075f, 5.0f, 0.075f), steel[0], steel[1], steel[2])
+        for (i in -6..6) post(i * WALL_X / 6f, WALL_Z - 0.2f)
+        for (s in floatArrayOf(-1f, 1f)) for (i in 1..8) post(s * (WALL_X + 0.2f), WALL_Z - 0.2f + i * 4.6f)
+        for (y in floatArrayOf(3.7f, 6.2f)) {
+            box(b, 0f, y, WALL_Z - 0.2f, WALL_X * 2f, 0.07f, 0.07f, steel)
+            for (s in floatArrayOf(-1f, 1f)) box(b, s * (WALL_X + 0.2f), y, 0.6f, 0.07f, 0.07f, 37.0f, steel)
         }
     }
 
+    /** Two concrete blocks behind the far fence, with people standing in the gaps between them. */
+    private fun farStands(b: Batch, density: Float) {
+        val rnd = Random(13)
+        for (s in floatArrayOf(-1f, 1f)) {
+            val cx = s * 13.4f
+            val half = 6.6f
+            for (i in 0..4) {
+                val top = 1.3f + i * 0.78f
+                val z = WALL_Z - 2.4f - i * 1.05f
+                box(b, cx, top * 0.5f, z, half * 2f, top, 1.06f, if (i % 2 == 0) concrete else concreteDark)
+                var x = cx - half + 0.55f
+                while (x < cx + half - 0.3f) {
+                    if (rnd.nextFloat() < density) seated(b, rnd, x + (rnd.nextFloat() - 0.5f) * 0.18f, top, z + 0.12f, 0f, 1f)
+                    x += 0.86f
+                }
+            }
+            for (e in floatArrayOf(-1f, 1f)) box(b, cx + e * (half + 0.2f), 2.6f, WALL_Z - 4.4f, 0.4f, 5.2f, 6.2f, paintedBlue)
+            box(b, cx, 3.2f, WALL_Z - 7.6f, half * 2f + 0.8f, 6.4f, 0.4f, paintedBlue)
+        }
+        for (x in floatArrayOf(-24.6f, -23.2f, -21.9f, -4.9f, -2.2f, 2.0f, 3.1f, 5.2f, 21.8f, 23.4f, 24.5f)) {
+            standing(b, rnd, x + rnd.nextFloat() * 0.4f, 0f, WALL_Z - 1.4f - rnd.nextFloat() * 0.8f, 0f, 1f)
+        }
+    }
+
+    private fun sideStands(b: Batch, density: Float) {
+        val rnd = Random(29)
+        for (s in floatArrayOf(-1f, 1f)) {
+            for (i in 0..6) {
+                val top = 1.2f + i * 0.72f
+                val x = s * (WALL_X + 2.0f + i * 1.08f)
+                box(b, x, top * 0.5f, 0.4f, 1.09f, top, 33.0f, if (i % 2 == 0) concrete else concreteDark)
+                var z = -15.4f
+                while (z < 16.4f) {
+                    val aisle = ((z + 15.4f) % 8.2f) < 1.0f
+                    if (!aisle && rnd.nextFloat() < density) seated(b, rnd, x - s * 0.12f, top, z + (rnd.nextFloat() - 0.5f) * 0.16f, -s, 0f)
+                    z += 0.86f
+                }
+            }
+            box(b, s * (WALL_X + 10.2f), 3.6f, 0.4f, 0.4f, 7.2f, 33.8f, paintedBlue)
+            box(b, s * (WALL_X + 5.4f), 3.0f, -16.3f, 9.8f, 6.0f, 0.4f, paintedBlue)
+        }
+    }
+
+    private fun clubhouse(b: Batch) {
+        val wall = floatArrayOf(0.46f, 0.48f, 0.52f)
+        val dark = floatArrayOf(0.10f, 0.12f, 0.15f)
+        box(b, 0f, 3.3f, -24.6f, 9.4f, 6.6f, 5.0f, wall)
+        box(b, 0f, 6.75f, -24.4f, 10.2f, 0.4f, 5.8f, concrete)
+        for (x in floatArrayOf(-2.6f, 2.6f)) {
+            box(b, x, 1.6f, -22.08f, 3.6f, 3.1f, 0.12f, dark)
+            box(b, x, 4.9f, -22.08f, 3.8f, 1.3f, 0.12f, floatArrayOf(0.30f, 0.33f, 0.36f))
+        }
+        for (x in floatArrayOf(-4.55f, 0f, 4.55f)) box(b, x, 3.3f, -22.0f, 0.4f, 6.6f, 0.4f, concrete)
+        // Warm light under the eaves.
+        box(b, 0f, 3.55f, -21.95f, 1.4f, 0.10f, 0.12f, floatArrayOf(0.89f, 0.62f, 0.30f), MAT_LAMP)
+    }
+
+    private fun shelters(b: Batch, cyl: MeshBuilder.RawMesh) {
+        val glass = floatArrayOf(0.50f, 0.56f, 0.62f)
+        for (cx in floatArrayOf(-6.5f, 6.5f)) {
+            val z = WALL_Z + 0.75f
+            for (k in 0..2) box(b, cx, 0.52f, z + 0.12f - k * 0.2f, 5.6f, 0.07f, 0.17f, wood)
+            for (k in 0..2) box(b, cx, 0.78f + k * 0.2f, z - 0.42f, 5.6f, 0.15f, 0.06f, wood)
+            for (i in 0..4) {
+                val x = cx - 2.9f + i * 1.45f
+                box(b, x, 0.25f, z - 0.05f, 0.09f, 0.5f, 0.6f, steel)
+                b.mesh(cyl, at(x, 1.2f, z - 0.55f, 0.045f, 2.4f, 0.045f), steel[0], steel[1], steel[2])
+                // Curved rib carrying the roof forward.
+                for (r in 0..3) {
+                    val a0 = r * 0.36f
+                    box(b, x, 2.1f + sin(a0) * 0.62f, z - 0.55f + (1f - cos(a0)) * 1.4f + r * 0.16f, 0.07f, 0.26f, 0.32f, steel)
+                }
+            }
+            box(b, cx, 2.74f, z + 0.35f, 6.1f, 0.07f, 1.5f, glass)
+            box(b, cx, 2.70f, z + 1.1f, 6.2f, 0.14f, 0.07f, steel)
+        }
+        box(b, 0f, 0.52f, WALL_Z + 0.95f, 2.3f, 1.04f, 0.9f, floatArrayOf(0.13f, 0.28f, 0.52f))
+        box(b, 0f, 1.06f, WALL_Z + 0.95f, 2.4f, 0.06f, 1.0f, floatArrayOf(0.18f, 0.36f, 0.62f))
+        box(b, 0.1f, 1.2f, WALL_Z + 0.95f, 0.5f, 0.24f, 0.34f, wood)
+        box(b, -2.6f, 0.28f, WALL_Z + 0.9f, 0.62f, 0.56f, 0.5f, floatArrayOf(0.62f, 0.26f, 0.16f))
+        box(b, 2.6f, 0.25f, WALL_Z + 0.9f, 0.66f, 0.5f, 0.5f, floatArrayOf(0.20f, 0.42f, 0.70f))
+        box(b, 2.6f, 0.54f, WALL_Z + 0.9f, 0.70f, 0.09f, 0.54f, floatArrayOf(0.88f, 0.90f, 0.92f))
+    }
+
     private val skins = arrayOf(
-        floatArrayOf(0.90f, 0.71f, 0.57f), floatArrayOf(0.76f, 0.54f, 0.39f),
-        floatArrayOf(0.60f, 0.40f, 0.27f), floatArrayOf(0.40f, 0.26f, 0.18f)
+        floatArrayOf(0.86f, 0.66f, 0.52f), floatArrayOf(0.74f, 0.52f, 0.38f),
+        floatArrayOf(0.56f, 0.37f, 0.25f), floatArrayOf(0.36f, 0.24f, 0.17f)
     )
-    private val casual = arrayOf(
-        floatArrayOf(0.92f, 0.93f, 0.95f), floatArrayOf(0.14f, 0.16f, 0.20f),
-        floatArrayOf(0.95f, 0.76f, 0.15f), floatArrayOf(0.20f, 0.42f, 0.72f), floatArrayOf(0.35f, 0.38f, 0.42f)
+    private val shirts = arrayOf(
+        floatArrayOf(0.70f, 0.70f, 0.70f), floatArrayOf(0.16f, 0.18f, 0.24f), floatArrayOf(0.52f, 0.16f, 0.16f),
+        floatArrayOf(0.20f, 0.44f, 0.28f), floatArrayOf(0.20f, 0.40f, 0.62f), floatArrayOf(0.70f, 0.52f, 0.18f),
+        floatArrayOf(0.44f, 0.24f, 0.46f), floatArrayOf(0.62f, 0.34f, 0.18f), floatArrayOf(0.36f, 0.40f, 0.44f)
     )
+    private val pants = arrayOf(floatArrayOf(0.14f, 0.18f, 0.28f), floatArrayOf(0.12f, 0.12f, 0.14f), floatArrayOf(0.40f, 0.36f, 0.28f))
 
-    private fun seatAndFan(b: Batch, rnd: Random, density: Float, x: Float, y: Float, z: Float, back: Boolean, side: Float, home: Boolean) {
-        val tone = if (home) -1f else -3f
-        val bx = if (back) 0f else side * 0.30f
-        val bz = if (back) -0.30f else 0f
-        b.mesh(hardBox, at(x + bx, y + 0.26f, z + bz, if (back) 0.5f else 0.08f, 0.5f, if (back) 0.08f else 0.5f), tone, 0.42f, 0f)
-        if (rnd.nextFloat() > density) return
+    private class Look(val shirt: FloatArray, val pants: FloatArray, val skin: FloatArray, val hair: FloatArray, val long: Boolean, val phase: Float)
 
+    private fun look(rnd: Random): Look {
+        // One in four wears the colors of a team: negative red selects the kit in the shader.
+        val kit = rnd.nextFloat()
+        val br = 0.55f + rnd.nextFloat() * 0.35f
+        val shirt = when {
+            kit < 0.15f -> floatArrayOf(-1f, br, 0f)
+            kit < 0.25f -> floatArrayOf(-3f, br, 0f)
+            else -> shirts[rnd.nextInt(shirts.size)].let { c -> val k = 0.8f + rnd.nextFloat() * 0.35f; floatArrayOf(c[0] * k, c[1] * k, c[2] * k) }
+        }
+        val h = 0.04f + rnd.nextFloat() * rnd.nextFloat() * 0.34f
+        return Look(shirt, pants[rnd.nextInt(pants.size)], skins[rnd.nextInt(skins.size)], floatArrayOf(h, h * 0.70f, h * 0.48f), rnd.nextFloat() < 0.35f, 0.1f + rnd.nextFloat() * 6.1f)
+    }
+
+    /** A spectator sitting on a step and facing (fx, fz). */
+    private fun seated(b: Batch, rnd: Random, x: Float, y: Float, z: Float, fx: Float, fz: Float) {
         b.optional = rnd.nextFloat() < 0.42f
-        val ph = 0.1f + rnd.nextFloat() * 6.1f
-        val wearsKit = rnd.nextFloat() < 0.68f
-        val c = casual[rnd.nextInt(casual.size)]
-        val br = 0.75f + rnd.nextFloat() * 0.4f
-        val r = if (wearsKit) tone else c[0]
-        val g = if (wearsKit) br else c[1]
-        val bl = if (wearsKit) 0f else c[2]
-        val sk = skins[rnd.nextInt(skins.size)]
-        val fx = x + (rnd.nextFloat() - 0.5f) * 0.14f
-        val fz = z + (rnd.nextFloat() - 0.5f) * 0.14f
-        val tall = 0.9f + rnd.nextFloat() * 0.22f
+        val l = look(rnd)
+        val sx = -fz; val sz = fx // sideways
+        body(b, x, y, z, l)
+        for (s in floatArrayOf(-1f, 1f)) {
+            val hx = x + sx * s * 0.12f; val hz = z + sz * s * 0.12f
+            val kx = hx + fx * 0.42f; val kz = hz + fz * 0.42f
+            limb(b, hx, y + 0.12f, hz, kx, y + 0.14f, kz, 0.095f, l.pants, l.phase, 0.5f)
+            limb(b, kx, y + 0.14f, kz, kx + fx * 0.03f, y - 0.40f, kz + fz * 0.03f, 0.075f, l.pants, l.phase, 0f)
+        }
+        arms(b, rnd, x, y, z, fx, fz, sx, sz, l)
+        headAndHair(b, x, y + 1.02f, z, fx, fz, l)
+        b.optional = false
+    }
 
-        // Torso: three-ring body, narrow at the waist and rounded at the shoulders.
-        tube(b, fx, y, fz, floatArrayOf(0.02f, 0.45f, 0.72f, 0.84f), floatArrayOf(0.15f, 0.18f, 0.21f, 0.08f), tall, 7, ph, r, g, bl)
-        // Head with a hair cap on the upper rings.
-        val hair = 0.05f + rnd.nextFloat() * 0.16f
-        head(b, fx, y + 1.03f * tall, fz, ph, sk, floatArrayOf(hair, hair * 0.72f, hair * 0.5f), if (back) 0f else -side, if (back) 1f else 0f)
-        // Some fans keep their arms up.
-        if (rnd.nextFloat() < 0.34f) {
-            for (s in floatArrayOf(-1f, 1f)) {
-                val ax = if (back) s * 0.24f else 0f
-                val az = if (back) 0f else s * 0.24f
-                arm(b, fx + ax, y + 0.72f * tall, fz + az, fx + ax * 1.7f, y + 1.38f * tall, fz + az * 1.7f, ph, sk)
+    private fun standing(b: Batch, rnd: Random, x: Float, y: Float, z: Float, fx: Float, fz: Float) {
+        val l = look(rnd)
+        val sx = -fz; val sz = fx
+        for (s in floatArrayOf(-1f, 1f)) {
+            limb(b, x + sx * s * 0.11f, y + 0.85f, z + sz * s * 0.11f, x + sx * s * 0.14f, y, z + sz * s * 0.14f, 0.10f, l.pants, l.phase, 0f)
+        }
+        body(b, x, y + 0.80f, z, l)
+        arms(b, rnd, x, y + 0.80f, z, fx, fz, sx, sz, l)
+        headAndHair(b, x, y + 1.84f, z, fx, fz, l)
+    }
+
+    private fun body(b: Batch, x: Float, y: Float, z: Float, l: Look) =
+        tube(b, x, y, z, floatArrayOf(0.0f, 0.10f, 0.42f, 0.66f, 0.76f), floatArrayOf(0.16f, 0.19f, 0.20f, 0.22f, 0.08f), 1f, 8, l.phase, l.shirt[0], l.shirt[1], l.shirt[2])
+
+    private fun arms(b: Batch, rnd: Random, x: Float, y: Float, z: Float, fx: Float, fz: Float, sx: Float, sz: Float, l: Look) {
+        val mood = rnd.nextFloat()
+        for (s in floatArrayOf(-1f, 1f)) {
+            val ax = x + sx * s * 0.23f; val az = z + sz * s * 0.23f; val ay = y + 0.62f
+            if (mood < 0.14f) { // cheering
+                limb(b, ax, ay, az, ax + sx * s * 0.10f, ay + 0.34f, az + sz * s * 0.10f, 0.065f, l.shirt, l.phase, 1f)
+                limb(b, ax + sx * s * 0.10f, ay + 0.34f, az + sz * s * 0.10f, ax + sx * s * 0.06f, ay + 0.68f, az + sz * s * 0.06f, 0.05f, l.skin, l.phase, 1.5f)
+            } else {
+                val ex = ax + sx * s * 0.05f + fx * 0.06f; val ez = az + sz * s * 0.05f + fz * 0.06f
+                val hand = if (mood < 0.42f) 0.02f else 0.13f // clapping or resting on the knees
+                limb(b, ax, ay, az, ex, ay - 0.30f, ez, 0.065f, l.shirt, l.phase, 1f)
+                limb(b, ex, ay - 0.30f, ez, x + sx * s * hand + fx * 0.36f, ay - (if (mood < 0.42f) 0.14f else 0.40f), z + sz * s * hand + fz * 0.36f, 0.05f, l.skin, l.phase, 1f)
             }
         }
-        b.optional = false
+    }
+
+    private fun headAndHair(b: Batch, x: Float, y: Float, z: Float, fx: Float, fz: Float, l: Look) {
+        ellipsoid(b, x, y, z, 0.185f, 0.22f, 0.185f, l.skin, l.phase, 6, 9)
+        ellipsoid(b, x - fx * 0.035f, y + 0.055f, z - fz * 0.035f, 0.200f, 0.205f, 0.200f, l.hair, l.phase, 5, 9, cut = if (l.long) -0.75f else -0.10f, fx = fx, fz = fz)
+    }
+
+    /** Sphere-like blob. With [cut], vertices in front of the face collapse so hair leaves it open. */
+    private fun ellipsoid(
+        b: Batch, x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float, c: FloatArray, ph: Float,
+        rings: Int, seg: Int, cut: Float = -2f, fx: Float = 0f, fz: Float = 0f
+    ) {
+        val base = b.v.size / 11
+        for (i in 0..rings) for (j in 0..seg) {
+            val t = PI.toFloat() * (1f - i / rings.toFloat())
+            val a = j * 2f * PI.toFloat() / seg
+            val nx = cos(a) * sin(t); val nz = sin(a) * sin(t)
+            var ny = cos(t)
+            var k = 1f
+            if (cut > -1.5f) {
+                val front = nx * fx + nz * fz
+                val floor = if (front > 0.25f) 0.42f else cut
+                if (ny < floor) { ny = floor; k = 0.80f }
+            }
+            b.vert(x + nx * rx * k, y + ny * ry, z + nz * rz * k, nx, ny, nz, c[0], c[1], c[2], 1f, ph)
+        }
+        grid(b, base, rings, seg)
+    }
+
+    private fun limb(b: Batch, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, rad: Float, c: FloatArray, ph: Float, w: Float) {
+        val dx = x1 - x0; val dy = y1 - y0; val dz = z1 - z0
+        val len = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.001f)
+        // Any two vectors perpendicular to the limb.
+        val upright = kotlin.math.abs(dy) / len > 0.9f
+        var ux = if (upright) 1f else dz / len; var uz = if (upright) 0f else -dx / len
+        val ul = sqrt(ux * ux + uz * uz).coerceAtLeast(0.001f); ux /= ul; uz /= ul
+        val vx = (dy * uz) / len; val vy = (dz * ux - dx * uz) / len; val vz = (-dy * ux) / len
+        val base = b.v.size / 11
+        val seg = 5
+        for (i in 0..1) for (j in 0..seg) {
+            val a = j * 2f * PI.toFloat() / seg
+            val nx = ux * cos(a) + vx * sin(a); val ny = vy * sin(a); val nz = uz * cos(a) + vz * sin(a)
+            val px = if (i == 0) x0 else x1; val py = if (i == 0) y0 else y1; val pz = if (i == 0) z0 else z1
+            b.vert(px + nx * rad, py + ny * rad, pz + nz * rad, nx, ny, nz, c[0], c[1], c[2], w, ph)
+        }
+        for (j in 0 until seg) {
+            val p = base + j; val q = p + seg + 1
+            b.tri(p, q + 1, q); b.tri(p, p + 1, q + 1)
+        }
     }
 
     private fun tube(b: Batch, x: Float, y: Float, z: Float, ys: FloatArray, rs: FloatArray, k: Float, seg: Int, ph: Float, r: Float, g: Float, bl: Float) {
@@ -221,27 +372,6 @@ object StadiumBuilder {
         grid(b, base, ys.size - 1, seg)
     }
 
-    private fun head(b: Batch, x: Float, y: Float, z: Float, ph: Float, skin: FloatArray, hair: FloatArray, faceX: Float, faceZ: Float) {
-        val base = b.v.size / 11
-        for (i in 0..5) for (j in 0..8) {
-            val t = PI.toFloat() * (1f - i / 5f)
-            val a = j * 2f * PI.toFloat() / 8
-            val nx = cos(a) * sin(t); val ny = cos(t); val nz = sin(a) * sin(t)
-            val c = if (i >= 4 || (i >= 2 && nx * faceX + nz * faceZ < -0.1f)) hair else skin
-            b.vert(x + nx * 0.215f, y + ny * 0.23f, z + nz * 0.215f, nx, ny, nz, c[0], c[1], c[2], 1f, ph)
-        }
-        grid(b, base, 5, 8)
-    }
-
-    private fun arm(b: Batch, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, ph: Float, c: FloatArray) {
-        val base = b.v.size / 11
-        for (i in 0..1) for (j in 0..3) {
-            val a = j * 2f * PI.toFloat() / 3
-            b.vert((if (i == 0) x0 else x1) + cos(a) * 0.055f, if (i == 0) y0 else y1, (if (i == 0) z0 else z1) + sin(a) * 0.055f, cos(a), 0.1f, sin(a), c[0], c[1], c[2], if (i == 0) 1f else 1.5f, ph)
-        }
-        grid(b, base, 1, 3)
-    }
-
     private fun grid(b: Batch, base: Int, rings: Int, seg: Int) {
         val st = seg + 1
         for (i in 0 until rings) for (j in 0 until seg) {
@@ -251,113 +381,94 @@ object StadiumBuilder {
         }
     }
 
-    private fun benchesAndFence(b: Batch, cyl: MeshBuilder.RawMesh) {
-        for (dx in floatArrayOf(-8.2f, 8.2f)) {
-            b.mesh(hardBox, at(dx, 0.5f, -18.35f, 5.4f, 0.12f, 0.6f), 0.20f, 0.24f, 0.30f)
-            b.mesh(hardBox, at(dx, 0.95f, -18.68f, 5.4f, 0.7f, 0.08f), 0.20f, 0.24f, 0.30f)
-            b.mesh(hardBox, at(dx, 2.15f, -18.4f, 5.9f, 0.08f, 1.3f), 0.70f, 0.78f, 0.86f)
-            for (px in floatArrayOf(dx - 2.85f, dx + 2.85f)) b.mesh(cyl, at(px, 1.07f, -18.85f, 0.05f, 2.14f, 0.05f), 0.60f, 0.66f, 0.72f)
-        }
-        // LED board housings.
-        b.mesh(hardBox, at(0f, 0.58f, -17.42f, 49.4f, 1.16f, 0.16f), 0.05f, 0.06f, 0.08f)
-        for (s in floatArrayOf(-1f, 1f)) for (z in floatArrayOf(-9.9f, 9.9f)) {
-            b.mesh(hardBox, at(s * 26.45f, 0.58f, z, 0.16f, 1.16f, 12.4f), 0.05f, 0.06f, 0.08f)
-        }
-        val steel = floatArrayOf(0.34f, 0.39f, 0.45f)
-        for (i in -6..6) b.mesh(cyl, at(i * 4.4f, 2.7f, -17.65f, 0.055f, 5.4f, 0.055f), steel[0], steel[1], steel[2])
-        for (s in floatArrayOf(-1f, 1f)) for (i in -4..4) b.mesh(cyl, at(s * 26.65f, 2.7f, i * 4.3f, 0.055f, 5.4f, 0.055f), steel[0], steel[1], steel[2])
-        b.mesh(hardBox, at(0f, 5.4f, -17.65f, 53.4f, 0.08f, 0.08f), steel[0], steel[1], steel[2])
-        for (s in floatArrayOf(-1f, 1f)) b.mesh(hardBox, at(s * 26.65f, 5.4f, 0f, 0.08f, 0.08f, 35.4f), steel[0], steel[1], steel[2])
-    }
-
-    private fun floodlights(b: Batch, cyl: MeshBuilder.RawMesh, ball: MeshBuilder.RawMesh) {
+    private fun floodlights(b: Batch, cyl: MeshBuilder.RawMesh) {
         for (t in towers) {
-            val yaw = Math.toDegrees(kotlin.math.atan2(-t[0].toDouble(), -t[2].toDouble())).toFloat()
-            b.mesh(cyl, at(t[0], t[1] * 0.5f, t[2], 0.24f, t[1], 0.24f), 0.30f, 0.34f, 0.40f)
+            val yaw = Math.toDegrees(kotlin.math.atan2(-t[0].toDouble() * 0.5, -t[2].toDouble())).toFloat()
+            b.mesh(cyl, at(t[0], t[1] * 0.5f, t[2], 0.17f, t[1], 0.17f), steel[0], steel[1], steel[2])
             fun head(ox: Float, oy: Float, oz: Float, sx: Float, sy: Float, sz: Float): FloatArray {
                 Matrix.setIdentityM(m, 0)
                 Matrix.translateM(m, 0, t[0], t[1], t[2])
                 Matrix.rotateM(m, 0, yaw, 0f, 1f, 0f)
-                Matrix.rotateM(m, 0, 24f, 1f, 0f, 0f)
+                Matrix.rotateM(m, 0, 26f, 1f, 0f, 0f)
                 Matrix.translateM(m, 0, ox, oy, oz)
                 Matrix.scaleM(m, 0, sx, sy, sz)
                 return m
             }
-            b.mesh(hardBox, head(0f, 0f, 0f, 3.7f, 2.0f, 0.22f), 0.16f, 0.18f, 0.22f)
-            for (r in -1..1) for (c in -2..2) {
-                b.mesh(ball, head(c * 0.68f, r * 0.6f, 0.14f, 0.26f, 0.23f, 0.08f), 1f, 0.96f, 0.86f, 0f, MAT_LAMP)
+            b.mesh(hardBox, head(0f, -0.52f, 0f, 4.2f, 0.12f, 0.12f), steel[0], steel[1], steel[2])
+            for (c in 0..3) {
+                val x = -1.62f + c * 1.08f
+                b.mesh(hardBox, head(x, 0f, 0f, 0.88f, 0.80f, 0.26f), 0.16f, 0.18f, 0.21f)
+                b.mesh(hardBox, head(x, 0f, 0.14f, 0.74f, 0.66f, 0.03f), 1f, 0.98f, 0.93f, 0f, MAT_LAMP)
             }
+        }
+        // Small street lamps in the background.
+        for ((x, z) in listOf(-5.6f to -30f, 6.4f to -30f, -30f to -27f, 31f to -27f)) {
+            b.mesh(cyl, at(x, 4.4f, z, 0.07f, 8.8f, 0.07f), 0.20f, 0.22f, 0.25f)
+            b.mesh(hardBox, at(x, 8.8f, z, 0.55f, 0.16f, 0.28f), 0.89f, 0.60f, 0.26f, 0f, MAT_LAMP)
         }
     }
 
-    private fun palms(b: Batch) {
+    /** Round-crowned trees made of many small leaves, lit as if each crown were a soft sphere. */
+    private fun trees(b: Batch) {
         val rnd = Random(5)
-        val spots = ArrayList<FloatArray>()
-        for (i in 0..10) spots.add(floatArrayOf(-31f + i * 6.2f + rnd.nextFloat() * 2.4f, -32.5f - rnd.nextFloat() * 3.5f))
-        for (s in floatArrayOf(-1f, 1f)) for (i in 0..5) spots.add(floatArrayOf(s * (39.5f + rnd.nextFloat() * 3f), -17f + i * 6.4f))
-        for (p in spots) {
-            val h = 6.6f + rnd.nextFloat() * 3.2f
-            val lean = (rnd.nextFloat() - 0.5f) * 1.3f
-            val base = b.v.size / 11
-            for (i in 0..5) for (j in 0..6) {
-                val t = i / 5f
-                val a = j * 2f * PI.toFloat() / 6
-                val rad = 0.24f - t * 0.11f
-                b.vert(p[0] + lean * t * t + cos(a) * rad, h * t, p[1] + sin(a) * rad, cos(a), 0.05f, sin(a), 0.34f, 0.27f, 0.20f, 0f, 0f)
-            }
-            grid(b, base, 5, 6)
-            val fronds = 13
-            for (f in 0 until fronds) {
-                val a = f * 2f * PI.toFloat() / fronds + rnd.nextFloat() * 0.3f
-                val len = 2.5f + rnd.nextFloat() * 0.8f
-                val rise = 0.35f + (f % 3) * 0.55f
-                val green = 0.75f + rnd.nextFloat() * 0.5f
-                frond(b, p[0] + lean, h, p[1], a, len, rise, green)
+        val spots = listOf(
+            -22.5f to -30.0f, -17.0f to -32.5f, -9.6f to -29.6f, -6.8f to -33.0f, 9.2f to -29.8f, 13.6f to -32.0f, 19.4f to -30.2f, 25.6f to -31.5f,
+            -31.0f to -24.5f, 32.0f to -24.0f, -40.5f to -13.0f, -41.5f to 1.5f, 40.8f to -12.0f, 42.0f to 0.5f
+        )
+        for ((x, z) in spots) {
+            val h = 7.4f + rnd.nextFloat() * 2.8f
+            limb(b, x, 0f, z, x + 0.2f, h * 0.62f, z, 0.24f, floatArrayOf(0.20f, 0.15f, 0.11f), 0f, 0f)
+            val tone = 0.75f + rnd.nextFloat() * 0.5f
+            repeat(6) { k ->
+                val r = 1.45f + rnd.nextFloat() * 0.75f
+                val cx = x + (rnd.nextFloat() - 0.5f) * 3.6f
+                val cy = h * 0.74f + (k % 3) * 0.95f + rnd.nextFloat() * 0.5f
+                val cz = z + (rnd.nextFloat() - 0.5f) * 2.6f
+                repeat(105) { leaf(b, rnd, cx, cy, cz, r, tone) }
             }
         }
     }
 
-    /** A drooping leaf folded along its spine, drawn on both sides. */
-    private fun frond(b: Batch, x: Float, y: Float, z: Float, ang: Float, len: Float, rise: Float, shade: Float) {
-        val dx = cos(ang); val dz = sin(ang)
+    private fun leaf(b: Batch, rnd: Random, cx: Float, cy: Float, cz: Float, r: Float, tone: Float) {
+        val ny = rnd.nextFloat() * 1.7f - 0.7f
+        val a = rnd.nextFloat() * 2f * PI.toFloat()
+        val q = sqrt((1f - (ny * ny).coerceAtMost(1f)))
+        val nx = cos(a) * q; val nz = sin(a) * q
+        val d = r * (0.78f + rnd.nextFloat() * 0.28f)
+        val x = cx + nx * d; val y = cy + ny * d * 0.86f; val z = cz + nz * d
+        val size = 0.24f + rnd.nextFloat() * 0.20f
+        val t = rnd.nextFloat() * 6.28f
+        val ux = cos(t) * size; val uy = sin(t) * size * 0.8f; val uz = sin(t * 1.7f) * size * 0.5f
+        val vx = -sin(t) * size; val vy = cos(t) * size; val vz = cos(t * 1.3f) * size * 0.5f
+        val shade = tone * (0.55f + 0.45f * (ny * 0.5f + 0.5f)) * (0.8f + rnd.nextFloat() * 0.4f)
+        val c0 = 0.16f * shade; val c1 = 0.32f * shade; val c2 = 0.12f * shade
         val base = b.v.size / 11
-        val steps = 5
-        for (i in 0..steps) {
-            val t = i / steps.toFloat()
-            val w = 0.42f * sin((0.12f + t * 0.88f) * PI.toFloat())
-            val cx = x + dx * len * t; val cz = z + dz * len * t
-            val cy = y + rise * t * 1.8f - 2.6f * t * t
-            for (k in -1..1) {
-                b.vert(cx - dz * w * k, cy - kotlin.math.abs(k) * w * 0.55f, cz + dx * w * k, -dz * k * 0.6f + dx * t * 0.6f, 1f, dx * k * 0.6f + dz * t * 0.6f, 0.10f * shade, 0.30f * shade, 0.12f * shade, 0f, 0f)
-            }
-        }
-        for (i in 0 until steps) for (k in 0..1) {
-            val a = base + i * 3 + k
-            b.tri(a, a + 3, a + 4); b.tri(a, a + 4, a + 1)
-            b.tri(a, a + 4, a + 3); b.tri(a, a + 1, a + 4)
-        }
+        b.vert(x - ux, y - uy, z - uz, nx, ny + 0.2f, nz, c0, c1, c2, 0f, 0f)
+        b.vert(x + vx * 0.6f, y + vy * 0.6f, z + vz, nx, ny + 0.2f, nz, c0, c1, c2, 0f, 0f)
+        b.vert(x + ux, y + uy, z + uz, nx, ny + 0.2f, nz, c0, c1, c2, 0f, 0f)
+        b.vert(x - vx * 0.6f, y - vy * 0.6f, z - vz, nx, ny + 0.2f, nz, c0, c1, c2, 0f, 0f)
+        b.tri(base, base + 1, base + 2); b.tri(base, base + 2, base + 3)
+        b.tri(base, base + 2, base + 1); b.tri(base, base + 3, base + 2)
     }
 
     private fun skyline(b: Batch) {
         val rnd = Random(31)
         fun tower(x: Float, z: Float, w: Float, d: Float, h: Float) {
-            val c = 0.09f + rnd.nextFloat() * 0.07f
-            b.mesh(hardBox, at(x, h * 0.5f, z, w, h, d), c, c * 1.12f, c * 1.4f, 0f, MAT_BUILDING - rnd.nextFloat())
-            if (rnd.nextFloat() < 0.4f) b.mesh(hardBox, at(x, h + 0.8f, z, w * 0.4f, 1.6f, d * 0.4f), c, c, c * 1.2f)
+            val c = 0.13f + rnd.nextFloat() * 0.07f
+            b.mesh(hardBox, at(x, h * 0.5f, z, w, h, d), c, c * 1.08f, c * 1.26f, 0f, MAT_BUILDING - rnd.nextFloat())
         }
-        var x = -74f
-        while (x < 74f) {
-            val w = 5f + rnd.nextFloat() * 5f
-            tower(x + w * 0.5f, -45f - rnd.nextFloat() * 6f, w, 6f, 9f + rnd.nextFloat() * 13f)
-            tower(x + w * 0.7f, -60f - rnd.nextFloat() * 6f, w * 1.1f, 7f, 18f + rnd.nextFloat() * 20f)
-            x += w + 0.6f + rnd.nextFloat() * 2.4f
+        var x = -78f
+        while (x < 78f) {
+            val w = 8f + rnd.nextFloat() * 7f
+            tower(x + w * 0.5f, -44f - rnd.nextFloat() * 6f, w, 7f, 13f + rnd.nextFloat() * 12f)
+            x += w + 1.2f + rnd.nextFloat() * 3.5f
         }
         for (s in floatArrayOf(-1f, 1f)) {
             var z = -34f
             while (z < 40f) {
-                val d = 6f + rnd.nextFloat() * 5f
-                tower(s * (56f + rnd.nextFloat() * 6f), z, 7f, d, 9f + rnd.nextFloat() * 16f)
-                z += d + 1.5f
+                val d = 8f + rnd.nextFloat() * 6f
+                tower(s * (56f + rnd.nextFloat() * 5f), z, 8f, d, 12f + rnd.nextFloat() * 12f)
+                z += d + 2f
             }
         }
     }
@@ -400,25 +511,31 @@ object StadiumBuilder {
         return b.build()
     }
 
-    /** Board faces with u in meters along the board and v from top to bottom. */
-    fun buildLedBoards(): GlMesh {
+    /** Printed boards on the walls. Each face shows one cell of the 2 x 4 board atlas. */
+    fun buildBoards(): GlMesh {
         val v = ArrayList<Float>()
         val i = ArrayList<Short>()
-        fun board(x0: Float, z0: Float, x1: Float, z1: Float, u0: Float, nx: Float, nz: Float) {
-            val len = sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0))
+        fun board(x0: Float, z0: Float, x1: Float, z1: Float, cell: Int, nx: Float, nz: Float) {
             val base = v.size / 8
-            for ((t, y) in listOf(0f to 0.10f, 1f to 0.10f, 1f to 1.10f, 0f to 1.10f)) {
+            val u0 = (cell % 2) * 0.5f; val v0 = (cell / 2 % 4) * 0.25f
+            for ((t, y) in listOf(0f to 0.07f, 1f to 0.07f, 1f to 1.17f, 0f to 1.17f)) {
                 v.add(x0 + (x1 - x0) * t); v.add(y); v.add(z0 + (z1 - z0) * t)
                 v.add(nx); v.add(0f); v.add(nz)
-                v.add(u0 + len * t); v.add(if (y > 0.5f) 0f else 1f)
+                v.add(u0 + 0.5f * (0.004f + t * 0.992f)); v.add(v0 + 0.25f * (if (y > 0.5f) 0.012f else 0.988f))
             }
             for (k in intArrayOf(0, 1, 2, 0, 2, 3)) i.add((base + k).toShort())
         }
-        board(-24.6f, -17.32f, 24.6f, -17.32f, 0f, 0f, 1f)
-        board(-26.35f, 16.0f, -26.35f, 3.8f, 60f, 1f, 0f)
-        board(-26.35f, -3.8f, -26.35f, -16.0f, 80f, 1f, 0f)
-        board(26.35f, -16.0f, 26.35f, -3.8f, 100f, -1f, 0f)
-        board(26.35f, 3.8f, 26.35f, 16.0f, 120f, -1f, 0f)
+        val w = 4.3f
+        var cell = 1
+        // Far wall: three on each side, leaving the shelters and the table clear.
+        for (k in 0..3) board(-27.2f + k * (w + 0.06f), WALL_Z + 0.02f, -27.2f + k * (w + 0.06f) + w, WALL_Z + 0.02f, cell++ % 8, 0f, 1f)
+        for (k in 0..3) board(9.9f + k * (w + 0.06f), WALL_Z + 0.02f, 9.9f + k * (w + 0.06f) + w, WALL_Z + 0.02f, cell++ % 8, 0f, 1f)
+        // The board in front of each shelter end stays hidden behind it; sides run past the goals.
+        for (k in 0..6) {
+            val z = -17.6f + k * (w + 0.5f)
+            board(-WALL_X + 0.02f, z + w, -WALL_X + 0.02f, z, (k * 3) % 8, 1f, 0f)
+            board(WALL_X - 0.02f, z, WALL_X - 0.02f, z + w, (k * 3 + 2) % 8, -1f, 0f)
+        }
         return GlMesh(v.toFloatArray(), i.toShortArray())
     }
 

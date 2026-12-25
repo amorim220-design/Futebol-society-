@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -29,6 +30,9 @@ import com.example.game.gl.SocietyGlView
 import com.example.game.gl.SocietyRenderer
 import com.example.game.ui.BroadcastHudOverlay
 import com.example.game.ui.ChampionshipBracketScreen
+import com.example.game.ui.LeagueScreen
+import com.example.game.ui.LocalPortrait
+import com.example.game.ui.LocalUiClick
 import com.example.game.ui.MainMenuOverlay
 import com.example.game.ui.MatchOverlays
 import com.example.game.ui.PlayerCustomizeScreen
@@ -76,6 +80,7 @@ fun SocietyGameScreen(
     val selectedRival by viewModel.selectedRival.collectAsStateWithLifecycle()
     val selectedDifficulty by viewModel.selectedDifficulty.collectAsStateWithLifecycle()
     val lastReward by viewModel.lastReward.collectAsStateWithLifecycle()
+    val portrait by viewModel.portrait.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val appContext = LocalContext.current.applicationContext
@@ -83,7 +88,8 @@ fun SocietyGameScreen(
         SocietyRenderer(
             engine = viewModel.engine,
             assets = appContext.assets,
-            onHudSnapshot = { snapshot -> viewModel.publishHud(snapshot) }
+            onHudSnapshot = { snapshot -> viewModel.publishHud(snapshot) },
+            onPortrait = { pixels, size -> viewModel.publishPortrait(pixels, size) }
         )
     }
 
@@ -118,18 +124,22 @@ fun SocietyGameScreen(
             modifier = Modifier.fillMaxSize()
         )
 
+        CompositionLocalProvider(LocalPortrait provides portrait, LocalUiClick provides viewModel::playClick) {
         when (screen) {
             AppScreen.MENU -> {
                 MainMenuOverlay(
                     profile = profile,
-                    soundEnabled = hud.soundEnabled,
                     onOpenTrainingHub = { viewModel.navigateTo(AppScreen.TRAINING_HUB) },
                     onOpenQuickMatch = { viewModel.navigateTo(AppScreen.QUICK_MATCH_SETUP) },
                     onOpenChampionship = { viewModel.navigateTo(AppScreen.CHAMPIONSHIP_BRACKET) },
+                    onOpenLeague = { viewModel.navigateTo(AppScreen.LEAGUE) },
+                    onStartPenalties = viewModel::startPenalties,
+                    onStartTimeAttack = viewModel::startTimeAttack,
                     onOpenCustomize = { viewModel.navigateTo(AppScreen.CUSTOMIZE) },
                     onOpenEvolution = { viewModel.navigateTo(AppScreen.EVOLUTION) },
                     onOpenTransfers = { viewModel.navigateTo(AppScreen.TRANSFERS) },
-                    onToggleSound = viewModel::toggleSound
+                    onToggleSound = viewModel::toggleSound,
+                    onToggleMusic = viewModel::toggleMusic
                 )
             }
 
@@ -138,6 +148,15 @@ fun SocietyGameScreen(
                     profile = profile,
                     onSelectDrill = viewModel::startTraining,
                     onOpenEvolution = { viewModel.navigateTo(AppScreen.EVOLUTION) },
+                    onBack = { viewModel.navigateTo(AppScreen.MENU) }
+                )
+            }
+
+            AppScreen.LEAGUE -> {
+                LeagueScreen(
+                    profile = profile,
+                    onPlayRound = viewModel::startLeagueMatch,
+                    onNewSeason = viewModel::startNewSeason,
                     onBack = { viewModel.navigateTo(AppScreen.MENU) }
                 )
             }
@@ -203,7 +222,9 @@ fun SocietyGameScreen(
                     hud = hud,
                     onJoystickMove = viewModel::onJoystickMove,
                     onSprintChanged = viewModel::onSprintChanged,
-                    onPassTap = viewModel::onPassTap,
+                    onPassStart = viewModel::onPassStart,
+                    onPassRelease = viewModel::onPassRelease,
+                    onSpecialTap = viewModel::onSpecialTap,
                     onDribbleTap = viewModel::onDribbleTap,
                     onShootStart = viewModel::onShootPressStart,
                     onShootRelease = viewModel::onShootRelease
@@ -214,7 +235,6 @@ fun SocietyGameScreen(
                     profile = profile,
                     onPauseClick = viewModel::togglePause,
                     onCameraClick = viewModel::toggleCameraMode,
-                    onSoundClick = viewModel::toggleSound,
                     onFinishTraining = viewModel::finishTrainingEarly,
                     onDismissHint = viewModel::toggleRuleHint
                 )
@@ -226,12 +246,13 @@ fun SocietyGameScreen(
                     onResume = viewModel::togglePause,
                     onRestart = viewModel::restartMatch,
                     onBackToMenu = viewModel::returnToMenu,
-                    onOpenCupBracket = viewModel::openCupBracketAfterMatch,
+                    onContinueCompetition = viewModel::continueCompetition,
                     onOpenTransfers = viewModel::openTransfersAfterMatch,
                     onDifficultyChange = viewModel::setDifficulty,
                     onCameraModeChange = viewModel::setCameraMode
                 )
             }
+        }
         }
     }
 }

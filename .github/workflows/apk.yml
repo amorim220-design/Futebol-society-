@@ -47,7 +47,13 @@ jobs:
       - name: Compilar
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace --no-configuration-cache
+          set -o pipefail
+          # O servidor de bibliotecas as vezes recusa por excesso de pedidos; nesse caso, tenta de novo.
+          for i in 1 2 3 4; do
+            ./gradlew assembleDebug --no-configuration-cache 2>&1 | tee build.log && break
+            grep -qE 'Too Many Requests|Could not (GET|HEAD|download)' build.log && [ "$i" -lt 4 ] || exit 1
+            sleep 60
+          done
 
       - name: Renomear APK
         run: cp app/build/outputs/apk/debug/app-debug.apk society-7v7.apk
@@ -58,6 +64,6 @@ jobs:
           path: society-7v7.apk
           if-no-files-found: error
 
-      - name: Testes da carreira
+      - name: Testes das regras do jogo
         continue-on-error: true
         run: ./gradlew testDebugUnitTest --tests "com.example.game.engine.*" --no-configuration-cache

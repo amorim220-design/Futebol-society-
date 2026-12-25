@@ -1,6 +1,9 @@
 package com.example.game.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.game.data.PlayerProfileRepository
@@ -11,6 +14,7 @@ import com.example.game.engine.ClubInfo
 import com.example.game.engine.Difficulty
 import com.example.game.engine.GameMode
 import com.example.game.engine.HudUiState
+import com.example.game.engine.LeagueSeason
 import com.example.game.engine.MatchCompletionPayload
 import com.example.game.engine.MatchPhase
 import com.example.game.engine.MatchRewardSummary
@@ -19,6 +23,8 @@ import com.example.game.engine.SocietyEngine
 import com.example.game.engine.SoundEngine
 import com.example.game.engine.TournamentType
 import com.example.game.engine.TrainingDrill
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,10 +67,17 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
     private val _lastReward = MutableStateFlow<MatchRewardSummary?>(null)
     val lastReward: StateFlow<MatchRewardSummary?> = _lastReward.asStateFlow()
 
+    private val _portrait = MutableStateFlow<ImageBitmap?>(null)
+    val portrait: StateFlow<ImageBitmap?> = _portrait.asStateFlow()
+    private var passHold: Job? = null
+
     init {
+        soundEngine.setMusicPlaying(true)
         viewModelScope.launch {
             repository.profileFlow.collect { saved ->
                 _profile.value = saved
+                soundEngine.enabled = saved.soundOn
+                soundEngine.musicEnabled = saved.musicOn
                 engine.applyProfile(saved)
                 ensureValidSelectedRival(saved.currentClubId)
             }
@@ -80,17 +93,26 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Called on the render thread whenever Player 1 changes look. */
+    fun publishPortrait(argb: IntArray, size: Int) {
+        _portrait.value = Bitmap.createBitmap(argb, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+
+    fun playClick() = soundEngine.playClick()
+
     fun publishHud(state: HudUiState) {
         _hudState.value = state
     }
 
     fun navigateTo(target: AppScreen) {
         _screen.value = target
+        soundEngine.setMusicPlaying(target != AppScreen.PLAYING)
         when (target) {
             AppScreen.MENU,
             AppScreen.TRAINING_HUB,
             AppScreen.EVOLUTION,
             AppScreen.TRANSFERS,
+            AppScreen.LEAGUE,
             AppScreen.QUICK_MATCH_SETUP,
             AppScreen.CHAMPIONSHIP_BRACKET -> {
                 engine.enterMenuPreview()
@@ -113,16 +135,49 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
 
     fun startTraining(drill: TrainingDrill = TrainingDrill.FREE) {
         _lastReward.value = null
-        _screen.value = AppScreen.PLAYING
+        enterMatch()
         val rival = ClubCatalog.availableOpponentsFor(_profile.value.currentClubId).firstOrNull()
             ?: ClubCatalog.rivals[0]
         engine.startSession(GameMode.TRAINING, rival, Difficulty.CASUAL, drill)
     }
 
+    private fun enterMatch() {
+        _screen.value = AppScreen.PLAYING
+        soundEngine.setMusicPlaying(false)
+    }
+
+    /** Modes without a setup screen use the last rival, or the weakest club available. */
+    private fun startArcade(mode: GameMode) {
+        ensureValidSelectedRival(_profile.value.currentClubId)
+        _lastReward.value = null
+        enterMatch()
+        engine.startSession(mode, _selectedRival.value, _selectedDifficulty.value)
+    }
+
+    fun startPenalties() = startArcade(GameMode.PENALTIES)
+
+    fun startTimeAttack() = startArcade(GameMode.TIME_ATTACK)
+
+    fun startLeagueMatch() {
+        val prof = _profile.value
+        val rivalId = prof.league.opponentOf(prof.currentClubId) ?: return
+        val rival = ClubCatalog.findClub(rivalId)
+        val level = when {
+            rival.rating >= 86 -> Difficulty.LEGEND
+            rival.rating >= 76 -> Difficulty.PRO
+            else -> Difficulty.CASUAL
+        }
+        _lastReward.value = null
+        enterMatch()
+        engine.startSession(GameMode.LEAGUE, rival, level)
+    }
+
+    fun startNewSeason() = updateProfile { it.copy(leagueData = LeagueSeason.new().encode()) }
+
     fun startQuickMatch() {
         ensureValidSelectedRival(_profile.value.currentClubId)
         _lastReward.value = null
-        _screen.value = AppScreen.PLAYING
+        enterMatch()
         engine.startSession(GameMode.QUICK_MATCH, _selectedRival.value, _selectedDifficulty.value)
     }
 
@@ -189,7 +244,7 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         _lastReward.value = null
-        _screen.value = AppScreen.PLAYING
+        enterMatch()
         engine.startSession(GameMode.CHAMPIONSHIP, rival, cupDiff)
     }
 
@@ -279,6 +334,7 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
         val mode = payload.mode
         val drill = payload.drill
         val won = payload.homeScore > payload.awayScore
+        var headline = ""
         val drew = payload.homeScore == payload.awayScore
 
         var drillMedal = ""
@@ -311,12 +367,14 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
                     (35 + payload.drillScore / 5 + directBonusSkillPoints * 25).coerceAtLeast(25)
                 }
             }
-            GameMode.QUICK_MATCH -> {
+            GameMode.QUICK_MATCH, GameMode.LEAGUE -> {
                 45 + payload.p1Goals * 45 + payload.p1Assists * 35 +
                     payload.p1Passes * 7 + payload.p1Dribbles * 10 + payload.p1Tackles * 12 +
                     (if (won) 90 else if (drew) 35 else 0) +
                     ((payload.matchRating - 6.0f).coerceAtLeast(0f) * 28f).roundToInt()
             }
+            GameMode.TIME_ATTACK -> 25 + payload.homeScore * 24 + payload.p1Dribbles * 5 + payload.p1Tackles * 6
+            GameMode.PENALTIES -> 20 + payload.homeScore * 8 + (if (won) 60 else 0)
             GameMode.CHAMPIONSHIP -> {
                 70 + payload.p1Goals * 50 + payload.p1Assists * 40 +
                     payload.p1Passes * 8 + payload.p1Dribbles * 12 + payload.p1Tackles * 14 +
@@ -353,6 +411,33 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        var leagueData = cur.leagueData
+        var leagueTitles = cur.leagueTitles
+        if (mode == GameMode.LEAGUE) {
+            val season = cur.league.playRound(cur.currentClubId, payload.homeScore, payload.awayScore)
+            leagueData = season.encode()
+            val place = season.positionOf(cur.currentClubId)
+            headline = "${if (won) "VITÓRIA" else if (drew) "EMPATE" else "DERROTA"}  •  ${place}º NA LIGA"
+            if (season.finished) {
+                headline = "${place}º LUGAR NA LIGA"
+                if (place == 1) {
+                    headline = "CAMPEÃO DA LIGA!"
+                    leagueTitles++
+                    newTrophies++
+                    wonTrophy = true
+                    baseXp += 500
+                    directBonusSkillPoints += 4
+                }
+            }
+        }
+        if (mode == GameMode.CHAMPIONSHIP) {
+            headline = if (wonTrophy) "CAMPEÃO DA COPA!" else if (won) "CLASSIFICADO!" else "ELIMINADO"
+        }
+        if (mode == GameMode.TIME_ATTACK) {
+            headline = if (payload.homeScore > cur.bestTimeAttack) "NOVO RECORDE: ${payload.homeScore} GOLS" else "${payload.homeScore} GOLS  •  RECORDE ${cur.bestTimeAttack}"
+        }
+        if (mode == GameMode.PENALTIES) headline = if (won) "VITÓRIA NOS PÊNALTIS!" else "DERROTA NOS PÊNALTIS"
+
         // Apply active club contract XP multiplier
         val clubMultiplier = 1f + (cur.currentClub.xpBonusPct / 100f)
         val xpGained = (baseXp * clubMultiplier).roundToInt()
@@ -377,7 +462,7 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
             soundEngine.playLevelUp()
         }
 
-        val isRealMatch = mode != GameMode.TRAINING
+        val isRealMatch = mode == GameMode.QUICK_MATCH || mode.isOfficial
         val ratingTenths = if (isRealMatch) (payload.matchRating * 10f).roundToInt() else 0
 
         val bestFin = if (mode == GameMode.TRAINING && drill == TrainingDrill.FINISHING) {
@@ -394,7 +479,7 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
             level = level,
             xp = xp,
             skillPoints = cur.skillPoints + pointsGained,
-            careerGoals = cur.careerGoals + payload.p1Goals,
+            careerGoals = cur.careerGoals + (if (mode == GameMode.PENALTIES) 0 else payload.p1Goals),
             careerAssists = cur.careerAssists + payload.p1Assists,
             careerPasses = cur.careerPasses + payload.p1Passes,
             careerDribbles = cur.careerDribbles + payload.p1Dribbles,
@@ -407,7 +492,11 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
             bestPassingScore = bestPass,
             bestDribblingScore = bestDrib,
             cupStage = newCupStage,
-            cupHistoryScores = newCupScores
+            cupHistoryScores = newCupScores,
+            leagueData = leagueData,
+            leagueTitles = leagueTitles,
+            bestTimeAttack = if (mode == GameMode.TIME_ATTACK) max(cur.bestTimeAttack, payload.homeScore) else cur.bestTimeAttack,
+            shootoutsWon = cur.shootoutsWon + (if (mode == GameMode.PENALTIES && won) 1 else 0)
         )
 
         val newOfferClubs = evaluateNewTransferOffers(preOfferProfile)
@@ -433,7 +522,8 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
             wonCupTrophy = wonTrophy,
             drillScore = payload.drillScore,
             drillMedal = drillMedal,
-            newOfferClubs = newOfferClubs
+            newOfferClubs = newOfferClubs,
+            headline = headline
         )
         viewModelScope.launch {
             repository.saveProfile(updated)
@@ -453,8 +543,30 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
         engine.input.isSprinting = pressed
     }
 
-    fun onPassTap() {
+    /** A quick tap passes to feet; holding the button lofts a long ball. */
+    fun onPassStart() {
+        passHold?.cancel()
+        if (!_hudState.value.p1HasBall) {
+            passHold = null
+            engine.input.passPressed = true
+            return
+        }
+        passHold = viewModelScope.launch {
+            delay(LONG_PASS_HOLD_MS)
+            passHold = null
+            engine.input.longPassPressed = true
+        }
+    }
+
+    fun onPassRelease() {
+        val waiting = passHold ?: return
+        passHold = null
+        waiting.cancel()
         engine.input.passPressed = true
+    }
+
+    fun onSpecialTap() {
+        engine.input.specialPressed = true
     }
 
     fun onDribbleTap() {
@@ -484,10 +596,11 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
         if (_screen.value == AppScreen.PLAYING) {
             setPaused(true)
         }
-        soundEngine.setCrowdAmbiencePlaying(false)
+        soundEngine.setForeground(false)
     }
 
     fun onAppForegrounded() {
+        soundEngine.setForeground(true)
         if (_screen.value == AppScreen.PLAYING &&
             engine.isSoundEnabled() &&
             engine.phase != MatchPhase.PAUSED &&
@@ -503,13 +616,19 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun returnToMenu() {
+        if (engine.gameMode.isOfficial && engine.phase == MatchPhase.PAUSED) {
+            // Leaving an official match is a defeat; the report explains it before the menu.
+            engine.forfeit()
+            _hudState.value = _hudState.value.copy(phase = engine.phase, homeScore = engine.homeScore, awayScore = engine.awayScore)
+            return
+        }
         _lastReward.value = null
         navigateTo(AppScreen.MENU)
     }
 
-    fun openCupBracketAfterMatch() {
+    fun continueCompetition() {
         _lastReward.value = null
-        navigateTo(AppScreen.CHAMPIONSHIP_BRACKET)
+        navigateTo(if (engine.gameMode == GameMode.LEAGUE) AppScreen.LEAGUE else AppScreen.CHAMPIONSHIP_BRACKET)
     }
 
     fun openTransfersAfterMatch() {
@@ -535,15 +654,25 @@ class SocietyViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleSound() {
-        val next = !engine.isSoundEnabled()
-        engine.setSoundEnabled(next)
-        _hudState.value = _hudState.value.copy(soundEnabled = next)
+        val next = !_profile.value.soundOn
+        soundEngine.enabled = next
+        updateProfile { it.copy(soundOn = next) }
+    }
+
+    fun toggleMusic() {
+        val next = !_profile.value.musicOn
+        soundEngine.musicEnabled = next
+        updateProfile { it.copy(musicOn = next) }
     }
 
     fun toggleRuleHint() {
         val next = !engine.showRuleHint
         engine.showRuleHint = next
         _hudState.value = _hudState.value.copy(showRuleHint = next)
+    }
+
+    private companion object {
+        const val LONG_PASS_HOLD_MS = 230L
     }
 
     override fun onCleared() {

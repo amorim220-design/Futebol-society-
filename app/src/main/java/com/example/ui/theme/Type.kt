@@ -10,9 +10,9 @@ import com.example.R
 
 val BroadcastFontFamily = FontFamily(
     Font(R.font.barlow_condensed, FontWeight.Normal),
-    Font(R.font.barlow_condensed, FontWeight.Medium),
-    Font(R.font.barlow_condensed, FontWeight.Bold),
-    Font(R.font.barlow_condensed, FontWeight.ExtraBold)
+    Font(R.font.barlow_condensed_semibold, FontWeight.Medium),
+    Font(R.font.barlow_condensed_semibold, FontWeight.Bold),
+    Font(R.font.barlow_condensed_bold, FontWeight.ExtraBold)
 )
 
 val UiBodyFontFamily = FontFamily(

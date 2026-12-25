@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bolt
@@ -86,16 +85,16 @@ fun TrainingHubScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xC2060E1A))
+            .background(Color(0x99060E1A))
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(PanelShape)
                 .background(Brush.verticalGradient(listOf(BroadcastBlueMid.copy(alpha = 0.95f), BroadcastBlueDark.copy(alpha = 0.97f))))
-                .border(1.5.dp, TurfBright.copy(alpha = 0.72f), RoundedCornerShape(16.dp))
+                .border(1.5.dp, TurfBright.copy(alpha = 0.72f), PanelShape)
                 .padding(14.dp)
         ) {
             // Header
@@ -123,6 +122,7 @@ fun TrainingHubScreen(
                 }
 
                 Button(
+                    shape = CardShape,
                     onClick = onOpenEvolution,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (profile.skillPoints > 0) StaminaGold else BroadcastBlueBright,
@@ -212,9 +212,9 @@ private fun DrillOptionCard(
     Column(
         verticalArrangement = Arrangement.SpaceBetween,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(PanelShape)
             .background(Brush.horizontalGradient(listOf(Color(0xE8102A49), Color(0xD80A182B))))
-            .border(1.5.dp, accent.copy(alpha = 0.78f), RoundedCornerShape(14.dp))
+            .border(1.5.dp, accent.copy(alpha = 0.78f), PanelShape)
             .clickable(onClick = onClick)
             .padding(12.dp)
             .testTag("drill_card_${drill.name.lowercase()}")
@@ -251,9 +251,9 @@ private fun DrillOptionCard(
             if (bestScore >= 0) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(ChipShape)
                         .background(Color(0xAA081423))
-                        .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .border(1.dp, accent.copy(alpha = 0.6f), ChipShape)
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -286,7 +286,7 @@ private fun DrillOptionCard(
             Spacer(modifier = Modifier.width(6.dp))
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(ChipShape)
                     .background(accent)
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
@@ -329,16 +329,16 @@ fun TransferMarketScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xC2060E1A))
+            .background(Color(0x99060E1A))
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(PanelShape)
                 .background(Brush.verticalGradient(listOf(Color(0xF013365C), Color(0xF50A192D))))
-                .border(1.5.dp, StaminaGold.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
+                .border(1.5.dp, StaminaGold.copy(alpha = 0.8f), PanelShape)
                 .padding(14.dp)
         ) {
             // Header
@@ -367,9 +367,9 @@ fun TransferMarketScreen(
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CardShape)
                         .background(if (offers.isNotEmpty()) StaminaGold else Color(0x880B192B))
-                        .border(1.dp, StaminaGold, RoundedCornerShape(10.dp))
+                        .border(1.dp, StaminaGold, CardShape)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
@@ -394,9 +394,9 @@ fun TransferMarketScreen(
                     modifier = Modifier
                         .weight(0.41f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(PanelShape)
                         .background(Brush.verticalGradient(listOf(Color(0xDD102C4C), Color(0xDD081628))))
-                        .border(1.2.dp, BroadcastCyanBorder.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                        .border(1.2.dp, BroadcastCyanBorder.copy(alpha = 0.6f), PanelShape)
                         .padding(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -431,9 +431,9 @@ fun TransferMarketScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(ChipShape)
                                 .background(Color(0x990F3B20))
-                                .border(1.dp, TurfBright.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                                .border(1.dp, TurfBright.copy(alpha = 0.7f), ChipShape)
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Text(
@@ -449,7 +449,7 @@ fun TransferMarketScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(CardShape)
                             .background(Color(0x88071321))
                             .padding(10.dp)
                     ) {
@@ -498,9 +498,9 @@ fun TransferMarketScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(PanelShape)
                                 .background(Color(0x99091628))
-                                .border(1.dp, BroadcastCyanBorder.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                .border(1.dp, BroadcastCyanBorder.copy(alpha = 0.4f), PanelShape)
                                 .padding(12.dp)
                         ) {
                             Text(
@@ -540,9 +540,9 @@ private fun TransferOfferCard(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(PanelShape)
             .background(Brush.horizontalGradient(listOf(Color(0xEE173B63), Color(0xEE0D1E35))))
-            .border(1.5.dp, StaminaGold, RoundedCornerShape(14.dp))
+            .border(1.5.dp, StaminaGold, PanelShape)
             .padding(12.dp)
             .testTag("offer_card_${club.code.lowercase()}")
     ) {
@@ -567,9 +567,9 @@ private fun TransferOfferCard(
                     )
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(ChipShape)
                             .background(TurfBright.copy(alpha = 0.22f))
-                            .border(1.dp, TurfBright, RoundedCornerShape(6.dp))
+                            .border(1.dp, TurfBright, ChipShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
@@ -601,6 +601,7 @@ private fun TransferOfferCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             OutlinedButton(
+                shape = CardShape,
                 onClick = onDecline,
                 modifier = Modifier
                     .weight(0.42f)
@@ -612,6 +613,7 @@ private fun TransferOfferCard(
                 Text("RECUSAR", style = MaterialTheme.typography.labelLarge.copy(color = Color.White, fontSize = 12.sp))
             }
             Button(
+                shape = CardShape,
                 onClick = onAccept,
                 colors = ButtonDefaults.buttonColors(containerColor = TurfBright, contentColor = Color(0xFF042208)),
                 modifier = Modifier
@@ -640,9 +642,9 @@ private fun ScoutTargetRow(club: ClubInfo, profile: PlayerProfile) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CardShape)
             .background(Color(0x990D2038))
-            .border(1.dp, BroadcastCyanBorder.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .border(1.dp, BroadcastCyanBorder.copy(alpha = 0.35f), CardShape)
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         ClubShieldBadge(

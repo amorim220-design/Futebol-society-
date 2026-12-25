@@ -496,7 +496,16 @@ mat4 skinMatrix() {
     return uBones[int(aBone.x)] * aWeight.x + uBones[int(aBone.y)] * aWeight.y
          + uBones[int(aBone.z)] * aWeight.z + uBones[int(aBone.w)] * aWeight.w;
 }
-vec3 styledPosition() { return aPos + aNormal * aHair * uHairVolume; }
+vec3 styledPosition() {
+    if (uHairVolume < -0.05) {
+        // Cropped cut: hair is pulled onto a rounded scalp instead of shrinking along normals.
+        vec3 c = vec3(0.0, 0.305, -0.012);
+        vec3 d = aPos - c;
+        float len = max(length(d), 0.001);
+        return c + d * mix(1.0, min(len, 0.158) / len, aHair);
+    }
+    return aPos + aNormal * aHair * uHairVolume;
+}
 """
 
     const val PLAYER_VS = """#version 300 es
@@ -576,6 +585,11 @@ void main() {
 
     float isSkin = mask.b;
     float isHair = y > 0.19 ? mask.g : 0.0;
+    // Keepers wear long sleeves in the shirt color.
+    if (uGloves > 0.5 && y < 0.16 && y > -0.24 && abs(vLocalPos.x) > mix(0.128, 0.098, smoothstep(-0.02, 0.10, y))) {
+        albedo = uColors[0] * mix(clamp(luma / 0.60, 0.7, 1.1), 0.92, mask.g);
+        isSkin = 0.0;
+    }
     if (uGloves > 0.5 && y < -0.075 && y > -0.24 && abs(vLocalPos.x) > 0.128) {
         albedo = vec3(0.95, 0.96, 0.97) * clamp(luma / 0.60, 0.7, 1.1);
         isSkin = 0.0;
@@ -608,11 +622,13 @@ void main() {
     // Light bleeding through skin turns the shadow edge warm.
     float s = (dot(N, KEY_DIR) + 0.06) * 2.6;
     lit += base * vec3(0.75, 0.22, 0.12) * exp(-s * s) * isSkin * 0.15;
+    // Light scattered by the bright pitch and stands keeps backs and shaded sides readable.
+    lit += base * vec3(0.17, 0.18, 0.18) * (1.0 - isSkin);
     lit += base * vec3(0.13, 0.15, 0.18) * isSkin;
 
     float edge = clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0);
     lit += vec3(0.80, 0.95, 1.20) * edge * edge * edge * uRim * max(dot(N, BACK_DIR) * 0.7 + 0.45, 0.0);
-    lit *= mix(0.62, 1.0, smoothstep(0.0, 0.55, vWorldPos.y));
+    lit *= mix(0.62, 1.0, smoothstep(0.0, 0.70, vWorldPos.y));
     fragColor = vec4(encodeScene(lit), 1.0);
 }
 """
@@ -668,6 +684,7 @@ flat in float vMaterial;
 
 uniform vec3 uCamPos;
 uniform float uTime;
+uniform sampler2D uGrass;
 
 out vec4 fragColor;
 
@@ -694,21 +711,24 @@ void main() {
         float win = smoothstep(0.16 - fw.x, 0.16 + fw.x, f.x) * (1.0 - smoothstep(0.84 - fw.x, 0.84 + fw.x, f.x))
                   * smoothstep(0.26 - fw.y, 0.26 + fw.y, f.y) * (1.0 - smoothstep(0.80 - fw.y, 0.80 + fw.y, f.y));
         float h = hash(id + floor(vMaterial * 97.0));
-        float lit = step(0.63, h);
+        float lit = step(0.80, h);
         vec3 glow = mix(vec3(1.0, 0.62, 0.26), vec3(0.62, 0.80, 1.0), step(0.90, h)) * (0.25 + 0.75 * fract(h * 37.0));
         vec3 wall = toLinear(vColor) * (ambientLight(N) * 1.7 + 0.10);
-        col = mix(wall, wall * 0.45 + glow * lit * 0.95, win * (1.0 - abs(N.y)));
+        col = mix(wall * 0.8, wall * 0.35 + glow * lit * 0.34, win * (1.0 - abs(N.y)));
     } else if (vMaterial < -0.5) {
-        col = vColor * (vColor.r > 0.9 ? 16.0 : 0.95);
+        col = vColor * (vColor.r > 0.9 ? 9.0 : 2.6);
     } else {
-        float rough = 0.72;
-        col = litSurface(N, V, toLinear(vColor), rough, 0.04, 0.15, 1.0);
-        // The stands sit outside the main light pools.
-        float outside = smoothstep(17.8, 27.0, max(abs(vWorldPos.x) - 9.0, abs(vWorldPos.z)));
-        col *= mix(1.0, 0.62, outside);
-        // Light from the LED boards spills onto the first rows.
-        float spill = exp(-max(vWorldPos.y - 0.6, 0.0) * 0.55) * smoothstep(17.0, 17.6, max(abs(vWorldPos.x) - 9.0, abs(vWorldPos.z)));
-        col += toLinear(vColor) * vec3(0.08, 0.13, 0.20) * spill;
+        // Weathering on flat surfaces: broad stains plus fine grain.
+        vec2 q = abs(N.y) > 0.7 ? vWorldPos.xz : (abs(N.x) > 0.7 ? vWorldPos.zy : vWorldPos.xy);
+        float still = 1.0 - step(0.001, vMaterial);
+        float grime = texture(uGrass, q * 0.045).g * 0.6 + texture(uGrass, q * 0.31).g * 0.4;
+        vec3 base = toLinear(vColor) * mix(1.0, 0.62 + grime * 0.72, still);
+        col = litSurface(N, V, base, 0.78, 0.035, 0.18, 1.0);
+        // Floodlights point at the pitch, so light falls away quickly behind the fences.
+        float outside = max(abs(vWorldPos.x) - 27.0, -vWorldPos.z - 18.0);
+        col *= mix(1.0, 0.30, smoothstep(0.0, 11.0, outside));
+        // Seats, laps and wall feet receive less light than heads and rails.
+        col *= mix(0.78, 1.0, smoothstep(-0.6, 0.7, N.y));
     }
 
     float fog = smoothstep(52.0, 135.0, dist) * 0.62;
@@ -731,53 +751,32 @@ precision mediump float;
 void main() { }
 """
 
-    const val LED_VS = """#version 300 es
+    const val BOARD_VS = """#version 300 es
 precision highp float;
 layout(location = 0) in vec3 aPos;
 layout(location = 2) in vec2 aUv;
 uniform mat4 uViewProj;
 out vec2 vUv;
-void main() { vUv = aUv; gl_Position = uViewProj * vec4(aPos, 1.0); }
+out vec3 vPos;
+void main() { vUv = aUv; vPos = aPos; gl_Position = uViewProj * vec4(aPos, 1.0); }
 """
 
-    const val LED_FS = """#version 300 es
+    const val BOARD_FS = """#version 300 es
 precision highp float;
 $COLOR_IO
 in vec2 vUv;
+in vec3 vPos;
 uniform sampler2D uText;
 uniform float uTime;
 uniform float uGoal;
-uniform vec3 uHomeColor;
 out vec4 fragColor;
 
 void main() {
-    const float DOTS = 11.0; // LED rows per board
-    float row = uGoal > 0.5 ? 1.0 : 0.0;
-    float used = uGoal > 0.5 ? ${SurfaceTextures.LED_GOAL_TEXELS}.0 : ${SurfaceTextures.LED_LOOP_TEXELS}.0;
-    vec2 dots = vec2(vUv.x * DOTS + uTime * (uGoal > 0.5 ? 16.0 : 5.0), vUv.y * DOTS);
-    vec2 texel = vec2(mod(dots.x, used), dots.y - 2.0);
-    float inside = step(0.0, texel.y) * step(texel.y, 7.0);
-    float ink = texture(uText, vec2(texel.x / ${SurfaceTextures.LED_WIDTH}.0, (texel.y + row * 8.0) / 16.0)).r * inside;
-
-    // Slow color panels; the whole ring flashes in club colors after a goal.
-    float panel = floor((vUv.x + uTime * 0.45) / 8.0);
-    float pick = mod(panel, 4.0);
-    vec3 bg = pick < 0.5 ? vec3(0.02, 0.10, 0.42) : pick < 1.5 ? vec3(0.01, 0.28, 0.20) : pick < 2.5 ? vec3(0.42, 0.05, 0.08) : vec3(0.10, 0.04, 0.34);
-    vec3 fg = pick < 0.5 ? vec3(1.0, 1.0, 1.0) : pick < 1.5 ? vec3(1.0, 0.86, 0.22) : pick < 2.5 ? vec3(1.0, 0.95, 0.90) : vec3(0.35, 0.95, 1.0);
-    if (uGoal > 0.5) {
-        float flash = 0.5 + 0.5 * sin(uTime * 14.0 + vUv.x * 0.5);
-        bg = mix(vec3(0.02), toLinear(uHomeColor) * 1.1 + 0.03, flash);
-        fg = vec3(1.0, 0.82, 0.18);
-    }
-    bg *= 0.75 + 0.45 * sin(vUv.y * 3.14159);
-    vec3 col = mix(bg * 1.3, fg * 2.3, smoothstep(0.25, 0.75, ink));
-
-    // The dot grid appears only when a LED covers a few pixels.
-    vec2 fw = fwidth(dots);
-    vec2 c = fract(dots) - 0.5;
-    float led = 1.0 - smoothstep(0.30, 0.48, length(c));
-    col *= mix(1.0, 0.25 + 1.35 * led, 1.0 - smoothstep(0.12, 0.45, max(fw.x, fw.y)));
-    fragColor = vec4(encodeScene(col), 1.0);
+    vec3 col = toLinear(texture(uText, vUv).rgb);
+    // Lit by the pitch lights from above: brighter at the top edge and towards midfield.
+    float light = (0.62 + 0.26 * smoothstep(0.0, 1.2, vPos.y)) * mix(1.0, 0.72, smoothstep(12.0, 28.0, abs(vPos.x)));
+    light += uGoal * (0.35 + 0.35 * sin(uTime * 12.0 + vPos.x * 0.4 + vPos.z * 0.4));
+    fragColor = vec4(encodeScene(col * light), 1.0);
 }
 """
 
@@ -824,7 +823,7 @@ float pitchLines(vec2 p) {
     bool inPitch = (ax <= halfLen + 0.14) && (ay <= halfWid + 0.14);
     // Analytically anti-aliased crisp chalk field lines
     float lineMask = 0.0;
-    float lw = 0.085;
+    float lw = 0.105;
 
     if (ax <= halfLen + 0.15) {
         lineMask = max(lineMask, aaLine(ay - halfWid, lw));
@@ -907,11 +906,10 @@ void main() {
 
     // Mowing pattern: blades lean away in one stripe and towards the camera in the next.
     float stripe = smoothstep(-0.10, 0.10, sin(p.x * 3.14159265 / 3.4285));
-    float cross_ = smoothstep(-0.10, 0.10, sin(p.y * 3.14159265 / 3.75));
-    float mow = stripe * 0.78 + cross_ * 0.22;
+    float mow = stripe;
 
-    vec3 grass = mix(vec3(0.030, 0.115, 0.022), vec3(0.082, 0.225, 0.040), mow);
-    grass *= 0.62 + fine.r * 0.62 + (mid.r - 0.4) * 0.35;
+    vec3 grass = mix(vec3(0.052, 0.108, 0.024), vec3(0.102, 0.178, 0.036), mow);
+    grass *= 0.52 + fine.r * 0.78 + (mid.r - 0.4) * 0.55;
     grass *= 0.80 + broad * 0.40;
     grass = mix(grass, grass * vec3(1.35, 1.10, 0.75), smoothstep(0.55, 0.85, clumps) * 0.45);
 
@@ -921,13 +919,15 @@ void main() {
     grass = mix(grass, vec3(0.150, 0.150, 0.060) * (0.6 + fine.r * 0.7), clamp(wear * (0.25 + clumps * 0.95), 0.0, 0.7));
 
     float outDist = max(ax - 24.0, ay - 15.0);
-    vec3 apron = vec3(0.020, 0.080, 0.030) * (0.65 + fine.r * 0.65);
+    vec3 apron = vec3(0.040, 0.098, 0.022) * (0.65 + fine.r * 0.65);
     grass = mix(grass, apron, smoothstep(0.10, 0.30, outDist));
-    float track = smoothstep(2.25, 2.40, outDist);
-    vec3 floorCol = vec3(0.040, 0.046, 0.058) * (0.75 + mid.g * 0.55);
+    float track = smoothstep(3.30, 3.42, max(ax - 24.0, -p.y - 14.9));
+    vec3 floorCol = vec3(0.050, 0.054, 0.060) * (0.70 + mid.g * 0.65);
     grass = mix(grass, floorCol, track);
 
-    float lines = pitchLines(p) * (1.0 - 0.28 * smoothstep(0.55, 0.15, fine.r)) * (1.0 - 0.55 * vBlade.x);
+    // Chalk breaks up along the blades instead of ending in a ruler-straight edge.
+    vec2 ragged = (fine.ba - 0.5) * 0.10 * (1.0 - smoothstep(20.0, 70.0, dist)) + (mid.ba - 0.5) * 0.05;
+    float lines = pitchLines(p + ragged) * (1.0 - 0.28 * smoothstep(0.55, 0.15, fine.r)) * (1.0 - 0.55 * vBlade.x);
     vec3 albedo = mix(grass, vec3(0.80, 0.83, 0.80), lines);
 
     vec3 N;
@@ -936,11 +936,11 @@ void main() {
     if (vBlade.y > 0.0) {
         N = normalize(vNormalIn * vec3(1.0, 1.0, 1.0) + vec3(0.0, 0.4, 0.0));
         albedo *= mix(0.45, 1.75, vBlade.x) * (0.70 + 0.6 * vBlade.y);
-        rough = 0.55;
+        rough = 0.90;
     } else {
         float detail = (1.0 - smoothstep(10.0, 60.0, dist)) * (1.0 - track) * 0.55;
         N = normalize(vec3((fine.b - 0.5) * detail * 1.6 + (mow - 0.5) * 0.08 * (1.0 - track), 1.0, (fine.a - 0.5) * detail * 1.6));
-        rough = mix(0.80, 0.70, track);
+        rough = mix(0.92, 0.80, track);
     }
 
     // Four floodlight pools with a gentle falloff towards the corners and the outside.
@@ -970,13 +970,9 @@ void main() {
     }
 
     float sh = keyShadow(vWorldPos, vec3(0.0, 1.0, 0.0));
-    vec3 color = litSurface(N, V, albedo, rough, 0.018, 0.10, sh) * pool;
+    vec3 color = litSurface(N, V, albedo, rough, 0.006, 0.10, sh) * pool;
     color *= 1.0 - clamp(star, 0.0, 1.0) * 0.17;
     color *= 1.0 - contact * 0.55;
-
-    // LED boards reflect softly on the ground next to them.
-    float led = exp(-abs(abs(p.y + 17.3)) * 0.55) * step(ax, 25.0) + exp(-abs(ax - 26.3) * 0.55) * smoothstep(3.0, 5.0, ay) * step(ay, 16.5);
-    color += (albedo + 0.02) * vec3(0.16, 0.30, 0.55) * clamp(led, 0.0, 1.0);
 
     // P1 Turf Indicator Ring (pulses Gold -> Fiery Orange-Red on Sweet-Spot shot charge!)
     vec2 dp1 = p - uP1Ring.xy;
@@ -984,15 +980,15 @@ void main() {
     float charge = uShotAim.z;
     float isSweet = uShotAim.w;
     float pulse = 0.95 + 0.07 * sin(uTime * (5.0 + charge * 9.0));
-    float ringRadius = (0.92 + charge * 0.16) * pulse;
-    float ringLine = aaLine(dP1 - ringRadius, 0.062 + charge * 0.03);
+    float ringRadius = (1.22 + charge * 0.16) * pulse;
+    float ringLine = aaLine(dP1 - ringRadius, 0.075 + charge * 0.03);
     float ringDelta = (dP1 - ringRadius) * 4.2;
     float ringGlow = exp(-(ringDelta * ringDelta)) * (0.52 + charge * 0.35);
-    vec3 baseP1Col = mix(vec3(0.20, 0.96, 0.34), vec3(0.50, 1.0, 0.42), uP1Ring.w);
+    vec3 baseP1Col = mix(vec3(0.16, 0.86, 0.24), vec3(0.30, 0.95, 0.30), uP1Ring.w);
     vec3 chargeCol = mix(vec3(1.0, 0.84, 0.14), vec3(1.0, 0.24, 0.06), isSweet);
     vec3 p1Color = mix(baseP1Col, chargeCol, smoothstep(0.05, 0.45, charge));
     p1Color = toLinear(p1Color);
-    color = mix(color, p1Color * 2.0, clamp(ringLine * 0.92, 0.0, 1.0));
+    color = mix(color, p1Color * 1.5, clamp(ringLine * 0.95, 0.0, 1.0));
     color += p1Color * ringGlow * 0.22;
 
     // Dynamic On-Turf Shot Aim Arrow while charging CHUTE!
@@ -1310,6 +1306,7 @@ in vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
 uniform float uExposure;
+uniform float uBloomAmount;
 uniform float uSeed;
 out vec4 fragColor;
 
@@ -1324,7 +1321,7 @@ vec3 filmic(vec3 c) {
 
 void main() {
     vec3 c = decodeScene(texture(uScene, vUv).rgb);
-    c += decodeScene(texture(uBloom, vUv).rgb) * 0.20;
+    c += decodeScene(texture(uBloom, vUv).rgb) * uBloomAmount;
     vec2 q = (vUv - 0.5) * vec2(1.05, 1.0);
     c *= 1.0 - smoothstep(0.30, 0.85, length(q)) * 0.42;
     c = filmic(c * uExposure);

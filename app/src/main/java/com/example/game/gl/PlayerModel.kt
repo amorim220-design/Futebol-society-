@@ -90,9 +90,25 @@ class PlayerModel private constructor(
         Matrix.translateM(root, 0, p.x, p.y + bob + hop, p.z)
         Matrix.rotateM(root, 0, Math.toDegrees(p.facing.toDouble()).toFloat() + p.dribbleAnim * 360f, 0f, 1f, 0f)
         if (dive > 0.001f) {
-            Matrix.translateM(root, 0, 0f, 0.45f, 0f)
-            Matrix.rotateM(root, 0, dive * p.diveDir * 68f, 0f, 0f, 1f)
-            Matrix.translateM(root, 0, 0f, -0.45f, 0f)
+            // diveDir is a world direction along Z; the roll depends on which way the body faces.
+            val roll = dive * p.diveDir * (if (sin(p.facing) >= 0f) 1f else -1f) * 74f
+            Matrix.translateM(root, 0, 0f, 0.55f + dive * 0.25f, 0f)
+            Matrix.rotateM(root, 0, roll, 0f, 0f, 1f)
+            Matrix.translateM(root, 0, 0f, -0.55f, 0f)
+        }
+        // Slide: the body drops back onto one hip. Fall: tumble forward and get up again.
+        val slide = smooth01(p.slideAnim * 3.2f) * smooth01((1.12f - p.slideAnim) * 6f)
+        val fall = smooth01(p.fallAnim * 2.6f) * smooth01((1.08f - p.fallAnim) * 7f)
+        if (slide > 0.001f) {
+            Matrix.translateM(root, 0, 0f, 0.30f * slide, 0f)
+            Matrix.rotateM(root, 0, -62f * slide, 1f, 0f, 0f)
+            Matrix.rotateM(root, 0, 14f * slide, 0f, 0f, 1f)
+            Matrix.translateM(root, 0, 0f, -0.62f * slide, 0f)
+        }
+        if (fall > 0.001f) {
+            Matrix.translateM(root, 0, 0f, 0.34f * fall, 0f)
+            Matrix.rotateM(root, 0, 82f * fall, 1f, 0f, 0f)
+            Matrix.translateM(root, 0, 0f, -0.50f * fall, 0f)
         }
         Matrix.scaleM(root, 0, SCALE, SCALE, SCALE)
         Matrix.translateM(root, 0, 0f, FOOT, 0f)
@@ -108,9 +124,10 @@ class PlayerModel private constructor(
 
             // Arms swing against the legs, with the elbows bent while running.
             val swing = -sin(ph) * 46f * run - cheer * 158f
-            val spread = side * (breath * 1.5f + dive * 52f + cheer * 14f + kick * 26f)
-            bone(2 + i, 0, side * SHOULDER_X, SHOULDER_Y, -0.005f, swing, 0f, spread)
-            val elbow = -(12f * idle + 68f * run.coerceAtMost(1f)) * (1f - cheer * 0.8f)
+            val spread = side * (breath * 1.5f + cheer * 14f + kick * 26f + slide * 48f + fall * 40f)
+            // A diving keeper stretches both arms above the head.
+            bone(2 + i, 0, side * SHOULDER_X, SHOULDER_Y, -0.005f, swing - dive * 165f, 0f, spread)
+            val elbow = -(12f * idle + 68f * run.coerceAtMost(1f)) * (1f - cheer * 0.8f) * (1f - dive)
             bone(4 + i, 2 + i, side * ELBOW_X, ELBOW_Y, 0f, elbow, 0f, 0f)
 
             // Positive hip angle moves the leg back; the knee folds while the leg comes forward.
@@ -121,6 +138,11 @@ class PlayerModel private constructor(
                 hip = -kick * 72f + windUp * 34f
                 knee = windUp * 70f + 8f
             }
+            if (slide > 0f) {
+                hip = hip * (1f - slide) + slide * (if (i == 0) -34f else 4f)
+                knee = knee * (1f - slide) + slide * (if (i == 0) 6f else 74f)
+            }
+            if (fall > 0f) knee += fall * (if (i == 0) 34f else 12f)
             bone(6 + i, -1, side * HIP_X, HIP_Y, 0f, hip, 0f, 0f)
             bone(8 + i, 6 + i, side * HIP_X, KNEE_Y, 0f, knee, 0f, 0f)
         }
@@ -149,11 +171,10 @@ class PlayerModel private constructor(
         val keeper = p.role == PlayerRole.GK
         if (keeper) {
             if (p.team == Team.HOME) {
-                color(0, 0.24f, 0.84f, 0.28f); color(1, 0.08f, 0.34f, 0.12f); color(3, 0.24f, 0.84f, 0.28f)
+                keeper(0.36f, 0.86f, 0.22f)
             } else {
-                color(0, 0.96f, 0.50f, 0.10f); color(1, 0.16f, 0.14f, 0.13f); color(3, 0.96f, 0.50f, 0.10f)
+                keeper(0.96f, 0.46f, 0.08f)
             }
-            color(2, 0.11f, 0.12f, 0.15f); color(4, 0.11f, 0.12f, 0.15f)
         } else {
             color(0, kit.primaryR, kit.primaryG, kit.primaryB)
             color(1, kit.accentR, kit.accentG, kit.accentB)
@@ -185,6 +206,13 @@ class PlayerModel private constructor(
         drawElements()
     }
 
+    /** Keepers wear a single color from collar to socks. */
+    private fun keeper(r: Float, g: Float, b: Float) {
+        for (i in 0..4) color(i, r * (if (i == 0) 1f else 0.92f), g * (if (i == 0) 1f else 0.92f), b)
+    }
+
+    private fun smooth01(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
+
     private fun color(i: Int, r: Float, g: Float, b: Float) {
         colors[i * 3] = r; colors[i * 3 + 1] = g; colors[i * 3 + 2] = b
     }
@@ -210,7 +238,7 @@ class PlayerModel private constructor(
         private const val FLOATS = 17
 
         /** World height of about two units, the same as the pitch, goals and camera expect. */
-        private const val SCALE = 2.25f
+        private const val SCALE = 2.95f
         private const val FOOT = 0.4965f
         private const val HIP_X = 0.060f
         private const val HIP_Y = -0.190f

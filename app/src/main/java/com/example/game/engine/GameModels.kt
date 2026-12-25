@@ -10,6 +10,7 @@ enum class AppScreen {
     CUSTOMIZE,
     EVOLUTION,
     TRANSFERS,
+    LEAGUE,
     QUICK_MATCH_SETUP,
     CHAMPIONSHIP_BRACKET,
     PLAYING
@@ -18,7 +19,13 @@ enum class AppScreen {
 enum class GameMode {
     TRAINING,
     QUICK_MATCH,
-    CHAMPIONSHIP
+    CHAMPIONSHIP,
+    LEAGUE,
+    TIME_ATTACK,
+    PENALTIES;
+
+    /** Leaving one of these early counts as a defeat. */
+    val isOfficial: Boolean get() = this == CHAMPIONSHIP || this == LEAGUE
 }
 
 enum class TrainingDrill(
@@ -220,7 +227,10 @@ data class ClubInfo(
         accentR = accentR, accentG = accentG, accentB = accentB,
         shortsR = shortsR, shortsG = shortsG, shortsB = shortsB,
         shortsTrimR = accentR, shortsTrimG = accentG, shortsTrimB = accentB,
-        socksR = shortsR, socksG = shortsG, socksB = shortsB
+        // White shorts go with shirt-colored socks, as most real kits do.
+        socksR = if (shortsR + shortsG + shortsB > 2.4f) jerseyR else shortsR,
+        socksG = if (shortsR + shortsG + shortsB > 2.4f) jerseyG else shortsG,
+        socksB = if (shortsR + shortsG + shortsB > 2.4f) jerseyB else shortsB
     )
 }
 
@@ -244,8 +254,8 @@ object ClubCatalog {
         ClubInfo(
             id = 0, code = "RUB", name = "Rubro FC",
             jerseyR = 0.80f, jerseyG = 0.14f, jerseyB = 0.19f,
-            accentR = 0.96f, accentG = 0.97f, accentB = 0.98f,
-            shortsR = 0.72f, shortsG = 0.13f, shortsB = 0.18f,
+            accentR = 0.66f, accentG = 0.10f, accentB = 0.14f,
+            shortsR = 0.93f, shortsG = 0.94f, shortsB = 0.95f,
             rating = 74, prestigeStars = 2, divisionName = "Liga Regional",
             xpBonusPct = 15, minPlayerOvr = 65, minCareerGoals = 2,
             scoutPitch = "Seu faro de gol chamou nossa atenção! Venha ser titular no Rubro FC."
@@ -353,8 +363,18 @@ data class PlayerProfile(
     val activeTournamentId: Int = 0,
     val cupStage: Int = 0,
     val cupRivalIds: List<Int> = listOf(0, 2, 5),
-    val cupHistoryScores: List<String> = emptyList()
+    val cupHistoryScores: List<String> = emptyList(),
+    // League season and records of the extra modes
+    val leagueData: String = "",
+    val leagueTitles: Int = 0,
+    val bestTimeAttack: Int = 0,
+    val shootoutsWon: Int = 0,
+    // Audio preferences
+    val soundOn: Boolean = true,
+    val musicOn: Boolean = true
 ) {
+    val league: LeagueSeason by lazy { LeagueSeason.decode(leagueData) }
+
     val xpForNextLevel: Int get() = 120 + (level - 1) * 55
 
     fun statRating(attrLevel: Int): Int = (62 + (attrLevel - 1) * 2).coerceAtMost(99)
@@ -414,7 +434,8 @@ data class MatchRewardSummary(
     val wonCupTrophy: Boolean = false,
     val drillScore: Int = 0,
     val drillMedal: String = "",
-    val newOfferClubs: List<ClubInfo> = emptyList()
+    val newOfferClubs: List<ClubInfo> = emptyList(),
+    val headline: String = ""
 )
 
 data class PlayerAppearance(
@@ -455,12 +476,27 @@ class PlayerState(
     var stunTimer: Float = 0f
     var diveDir: Float = 0f
     var diveAnim: Float = 0f
+    var slideAnim: Float = 0f
+    var fallAnim: Float = 0f
+    var shotReadTime: Float = 0f
+    var saveTried: Boolean = false
     var celebrateAnim: Float = 0f
     var stamina: Float = 1f
     var aiDecisionTimer: Float = 0f
 }
 
-enum class ShotType { NONE, FINESSE, POWER, PERFECT, VOLLEY }
+enum class ShotType { NONE, FINESSE, POWER, PERFECT, VOLLEY, SPECIAL }
+
+/** Dribbles picked by the stick direction relative to where the player is running. */
+enum class SkillMove(val label: String) {
+    STEP_OVER("PEDALADA!"),
+    ELASTICO("ELÁSTICO!"),
+    ROULETTE("GIRO!"),
+    RAINBOW("CHAPÉU!"),
+    SLIDE("CARRINHO!"),
+    LONG_PASS("LANÇAMENTO!"),
+    TURBO("TURBO!")
+}
 
 class BallState {
     var x: Float = 0f
@@ -489,6 +525,18 @@ class PlayerInputState {
     @Volatile var shootReleased: Boolean = false
     @Volatile var shootPowerQueued: Float = 0f
     @Volatile var dribblePressed: Boolean = false
+    @Volatile var longPassPressed: Boolean = false
+    @Volatile var specialPressed: Boolean = false
+
+    fun clearActions() {
+        isChargingShot = false
+        passPressed = false
+        shootReleased = false
+        shootPowerQueued = 0f
+        dribblePressed = false
+        longPassPressed = false
+        specialPressed = false
+    }
 }
 
 data class MinimapDot(
@@ -545,16 +593,25 @@ data class HudUiState(
     val p1Tackles: Int = 0,
     val liveMatchRating: Float = 6.0f,
     val trainingXpEarned: Int = 0,
-    val homePossessionPct: Int = 50
+    val homePossessionPct: Int = 50,
+    val special: Float = 0f,
+    val turboActive: Boolean = false,
+    val skillLabel: String = "",
+    val inGoldenGoal: Boolean = false,
+    val penalty: PenaltyHud? = null
 )
 
 object PitchSpec {
     const val HALF_LENGTH = 24.0f
     const val HALF_WIDTH = 15.0f
-    const val GOAL_HALF_WIDTH = 2.85f
-    const val GOAL_HEIGHT = 2.35f
-    const val GOAL_DEPTH = 1.9f
-    const val BALL_RADIUS = 0.28f
-    const val PLAYER_RADIUS = 0.62f
+    const val GOAL_HALF_WIDTH = 3.3f
+    const val GOAL_HEIGHT = 2.95f
+    const val GOAL_DEPTH = 2.2f
+    const val BALL_RADIUS = 0.31f
+    const val PLAYER_RADIUS = 0.70f
     const val MATCH_DURATION_SECONDS = 150
+    const val TIME_ATTACK_SECONDS = 60
+
+    /** Furthest point a shot may aim at without touching the post. */
+    const val AIM_LIMIT = GOAL_HALF_WIDTH - 0.28f
 }
